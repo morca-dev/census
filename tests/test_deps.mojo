@@ -500,6 +500,89 @@ def test_conda_forge_names() raises:
     assert_equal(len(resolve(repos, rows, conda_forge=forge).used_by["ehsanmok/sqlite"]), 1)
 
 
+def _publishes(repo: String, name: String) -> RepoDep:
+    """`repo` publishing the package `name` from a recipe."""
+    return RepoDep(repo, 0, Dep(PROVIDES, "recipe", name, "", "package", "recipe.yaml"))
+
+
+def _copies(numojo_first: Bool) -> List[RepoDep]:
+    """NuMojo and a copy of it under another owner, both publishing
+    `numojo`; `mojo-net` published by three owners' repositories of that
+    name, two of which have a `grpc-mojo` that depends on it."""
+    var rows = List[RepoDep]()
+    if numojo_first:
+        rows.append(_publishes("Mojo-Numerics-and-Algorithms-group/NuMojo", "numojo"))
+        rows.append(_publishes("tendryAxel/numojo", "numojo"))
+    else:
+        rows.append(_publishes("tendryAxel/numojo", "numojo"))
+        rows.append(_publishes("Mojo-Numerics-and-Algorithms-group/NuMojo", "numojo"))
+    rows.append(_publishes("nsalerni/mojo-net", "mojo-net"))
+    rows.append(_publishes("antinuous/mojo-net", "mojo-net"))
+    rows.append(_publishes("amarbaro/mojo-net", "mojo-net"))
+    rows.append(_conda("idlab-discover/pyre", "numojo"))
+    rows.append(_conda("idlab-discover/pyre", "mojo-net"))
+    rows.append(_conda("nsalerni/grpc-mojo", "mojo-net"))
+    rows.append(_conda("antinuous/grpc-mojo", "mojo-net"))
+    # Its own name isn't a dependency of it.
+    rows.append(_conda("antinuous/mojo-net", "mojo-net"))
+    return rows^
+
+
+def test_several_repositories_of_a_published_name() raises:
+    var repos: List[String] = [
+        "tendryAxel/numojo", "Mojo-Numerics-and-Algorithms-group/NuMojo",
+        "nsalerni/mojo-net", "antinuous/mojo-net", "amarbaro/mojo-net",
+        "nsalerni/grpc-mojo", "Antinuous/grpc-mojo", "idlab-discover/pyre",
+    ]
+    var stars = Dict[String, Int64]()
+    stars["Mojo-Numerics-and-Algorithms-group/NuMojo"] = 250
+    stars["tendryAxel/numojo"] = 0
+    stars["nsalerni/mojo-net"] = 1
+    stars["antinuous/mojo-net"] = 1
+    stars["amarbaro/mojo-net"] = 1
+    # Whichever row comes first, the answer is the same.
+    for first in [True, False]:
+        var rows = _copies(first)
+        var g = resolve(repos, rows, stars=stars)
+        # Another owner's dependency: the one with the most stars; of
+        # three with as many, none.
+        ref pyre = g.depends_on["idlab-discover/pyre"]
+        assert_equal(len(pyre), 1)
+        assert_equal(pyre[0], "Mojo-Numerics-and-Algorithms-group/NuMojo")
+        assert_true("tendryAxel/numojo" not in g.used_by)
+        # An owner's dependency on a name the owner publishes: the owner's,
+        # whatever the stars and the case of the owner.
+        assert_equal(g.depends_on["nsalerni/grpc-mojo"][0], "nsalerni/mojo-net")
+        assert_equal(g.depends_on["Antinuous/grpc-mojo"][0], "antinuous/mojo-net")
+        assert_equal(len(g.used_by["nsalerni/mojo-net"]), 1)
+        assert_equal(len(g.used_by["antinuous/mojo-net"]), 1)
+        assert_true("amarbaro/mojo-net" not in g.used_by)
+        assert_true("antinuous/mojo-net" not in g.depends_on)
+        # More stars than any other decide for another owner, not for
+        # the owner's own.
+        var more = stars.copy()
+        more["amarbaro/mojo-net"] = 9
+        var h = resolve(repos, rows, stars=more)
+        assert_equal(len(h.depends_on["idlab-discover/pyre"]), 2)
+        assert_equal(len(h.used_by["amarbaro/mojo-net"]), 1)
+        assert_equal(h.used_by["amarbaro/mojo-net"][0], "idlab-discover/pyre")
+        assert_equal(h.depends_on["nsalerni/grpc-mojo"][0], "nsalerni/mojo-net")
+        # Without the stars nothing tells NuMojo from its copy: no link
+        # rather than one that depends on the rows' order.
+        var plain = resolve(repos, rows)
+        assert_true("idlab-discover/pyre" not in plain.depends_on)
+        assert_equal(plain.depends_on["Antinuous/grpc-mojo"][0], "antinuous/mojo-net")
+        # Both names are still asked about on conda-forge.
+        var ask = conda_lookups(repos, rows)
+        assert_equal(len(ask), 2)
+        assert_true("numojo" in ask and "mojo-net" in ask)
+        var forge = Dict[String, Bool]()
+        forge["mojo-net"] = True
+        var f = resolve(repos, rows, conda_forge=forge, stars=stars)
+        assert_true("nsalerni/grpc-mojo" not in f.depends_on)
+        assert_equal(len(f.depends_on["idlab-discover/pyre"]), 1)
+
+
 def test_modular_packages() raises:
     # Everything conda.modular.com publishes is the toolchain, and the
     # lock-file packages keep their order.

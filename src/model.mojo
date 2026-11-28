@@ -363,9 +363,13 @@ def _dependencies(mut libs: List[Library], names: Names) raises:
     for b in t.value().scan().to_batches():
         rows.extend(repo_dep_rows(b))
     var repos = List[String]()
+    var stars = Dict[String, Int64]()
     for ref l in libs:
         repos.append(l.repo)
-    var g = resolve(repos, rows, dep_forks(), names.current, conda_forge=conda_forge_names())
+        stars[l.repo] = l.stars
+    var g = resolve(
+        repos, rows, dep_forks(), names.current, conda_forge=conda_forge_names(), stars=stars
+    )
     for ref l in libs:
         if l.repo in g.declared:
             l.declared = g.declared[l.repo].copy()
