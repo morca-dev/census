@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.28.1 - 2026-11-28
+
+- **Used by picks the right repo when a copy publishes the same package:** a dependency on a name that several repos of that name publish (`numojo`: NuMojo and a copy of it) goes to the dependent's own owner's repo, else the one with the most stars, else none; since 1.28.0 it went to whichever row came first, which moved 15 links. (#262)
+
 ## 1.28.0 - 2026-11-28
 
 - **pixi.lock wins over a leftover magic.lock:** a repository that moved from magic to pixi and kept its old `magic.lock` (ExtraMojo/ExtraMojo, shown at 25.5.0 nightly though it builds with 1.2.0) now gets its Mojo version and tooling from `pixi.lock`, at its head and in its history; a `magic.lock` still counts when there is no `pixi.lock`. Deploying reads the 11 repositories with both lock files again (the after step). (#259)
