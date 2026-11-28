@@ -802,35 +802,90 @@ struct _Census(Movable):
             if rd.dep.kind == "pyproject":
                 _add_once(self.provided_py, n, owner)
 
-    def by_name(self, d: Dep, conda_forge: Dict[String, Bool]) raises -> String:
-        """The repository a dependency without a GitHub repository resolves
-        to by its name (`resolve`'s rules 2 and 3 as its kind allows), or
-        empty."""
+    def by_name(
+        self,
+        d: Dep,
+        me: String,
+        conda_forge: Dict[String, Bool],
+        stars: Dict[String, Int64],
+    ) raises -> String:
+        """The repository a dependency of `me` without a GitHub repository
+        resolves to by its name (`resolve`'s rules 2 and 3 as its kind
+        allows), or empty."""
         if d.kind == "path" or d.kind == "url" or d.kind == "git":
             return String()
         var n = norm_name(d.name)
         if d.kind == "pypi":
-            return _published(self.provided_py, n)
+            return _published(self.provided_py, n, me, stars)
         if n in conda_forge:
             return String()
-        var target = _published(self.provided, n)
+        var target = _published(self.provided, n, me, stars)
         if target.byte_length() == 0 and n in self.by_short and len(self.by_short[n]) == 1:
             target = self.by_short[n][0]
         return target^
 
 
-def _published(provided: Dict[String, List[String]], n: String) raises -> String:
-    """The repository that publishes `n`: the only one, or of several the
-    one whose own name is `n`; else empty."""
+def _owner(repo: String) -> String:
+    """The owner part of `owner/name`, lowercased."""
+    var slash = repo.find("/").or_else(-1)
+    return String(repo[byte = 0 : slash]).lower() if slash >= 0 else String()
+
+
+def _named(provided: Dict[String, List[String]], n: String) raises -> List[String]:
+    """Of the repositories that publish `n`, those whose own name is `n`."""
+    var out = List[String]()
+    if n in provided:
+        for p in provided[n]:
+            if norm_name(_short(p)) == n:
+                out.append(p)
+    return out^
+
+
+def _published(
+    provided: Dict[String, List[String]],
+    n: String,
+    me: String,
+    stars: Dict[String, Int64],
+) raises -> String:
+    """The repository that publishes `n` for a dependency of `me`: the only
+    one, or of several the one whose own name is `n`. When several have that
+    name too (a copy of a repository under another owner publishes what the
+    original does), `me`'s owner's, else the one with more stars than any
+    other (`stars`; 0 when it isn't there); else empty. The order of the
+    rows never decides."""
     if n not in provided:
         return String()
     ref ps = provided[n]
     if len(ps) == 1:
         return ps[0]
-    for p in ps:
-        if norm_name(_short(p)) == n:
-            return p
-    return String()
+    var named = _named(provided, n)
+    if len(named) == 0:
+        return String()
+    if len(named) == 1:
+        return named[0]
+    var owner = _owner(me)
+    var mine = List[String]()
+    for p in named:
+        if _owner(p) == owner:
+            mine.append(p)
+    if len(mine) == 1:
+        return mine[0]
+    if len(mine) > 1:
+        named = mine^
+    var best = String()
+    var top: Int64 = -1
+    var tied = False
+    for p in named:
+        var s = stars.get(p, Int64(0))
+        if s > top:
+            best = p
+            top = s
+            tied = False
+        elif s == top:
+            tied = True
+    if tied:
+        return String()
+    return best^
 
 
 def conda_lookups(
@@ -842,10 +897,13 @@ def conda_lookups(
     match to a census repository by name (rules 2 and 3), by `norm_name`,
     each with the forms to ask conda-forge about: the normalised name, then
     each other spelling as written, lowercased (`lightbug_http`), once.
-    Names with characters a package name can't have are left out. What
-    mojo_stats asks anaconda.org about for mojo.dep_names."""
+    Names with characters a package name can't have are left out. A name
+    several repositories of that name publish is asked about whichever of
+    them `resolve` picks (it has the stars; this doesn't). What mojo_stats
+    asks anaconda.org about for mojo.dep_names."""
     var census = _Census(repos, rows, aliases)
     var none = Dict[String, Bool]()
+    var no_stars = Dict[String, Int64]()
     var out = Dict[String, List[String]]()
     for ref rd in rows:
         ref d = rd.dep
@@ -860,8 +918,11 @@ def conda_lookups(
                 plain = False
         if n.byte_length() == 0 or not plain:
             continue
-        var target = census.by_name(d, none)
-        if target.byte_length() == 0 or target == census.by_lower[rd.repo.lower()]:
+        var me = census.by_lower[rd.repo.lower()]
+        var target = census.by_name(d, me, none, no_stars)
+        if target == me:
+            continue
+        if target.byte_length() == 0 and len(_named(census.provided, n)) < 2:
             continue
         _add_once(out, n, n)
         _add_once(out, n, String(d.name.strip()).lower())
@@ -875,6 +936,7 @@ def resolve(
     aliases: Dict[String, String] = Dict[String, String](),
     republished: Dict[String, String] = republishes(),
     conda_forge: Dict[String, Bool] = Dict[String, Bool](),
+    stars: Dict[String, Int64] = Dict[String, Int64](),
 ) raises -> DepGraph:
     """Each repository's dependencies that are census repositories, and the
     reverse.
@@ -884,7 +946,10 @@ def resolve(
        shorthand `git = "o/r"`), matched without regard to case;
     2. a name a census repository publishes (its `[package]` name, a
        recipe's or a pyproject's name), when one repository does; when
-       several do, the one whose own name matches;
+       several do, the one whose own name matches; when several of those
+       do (`tendryAxel/numojo` is a copy of NuMojo and publishes `numojo`
+       too), the one of the dependent's owner, else the one with more
+       stars than any other (`stars`, by the name in `repos`), else none;
     3. a census repository whose name matches (`lightbug_http` for
        `Lightbug-HQ/lightbug_http`), when only one has it.
     Names compare by `norm_name`. Rules 2 and 3 depend on the kind, since a
@@ -952,7 +1017,7 @@ def resolve(
                     target = census.by_lower.get(f.parent.lower(), String())
                 direct = False
         else:
-            target = census.by_name(d, conda_forge)
+            target = census.by_name(d, me, conda_forge, stars)
         # A republish of a census repository (`republishes`): its upstream
         # too, as through a fork.
         var upstream = String()

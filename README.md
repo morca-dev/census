@@ -146,7 +146,9 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   (toolchain left out; null for a row read before dependencies were). The
   console resolves them to census repositories at each build
   (`deps.resolve`: GitHub URL or `owner/name`, then a published package
-  name, then a unique repository name; by name only a `conda` dependency
+  name (of several repositories of that name that publish it, the
+  dependent's owner's, else the one with the most stars), then a unique
+  repository name; by name only a `conda` dependency
   whose name isn't a conda-forge package (`mojo.dep_names`, from
   mojo_stats), or a `pypi` one that a census repository publishes from its
   pyproject, never a `git` one; Modular's own packages never) and shows "Depends on" (Mojo libraries, of the declared
