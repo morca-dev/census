@@ -487,6 +487,14 @@ def test_event_names() raises:
     assert_equal(limited.event, "$mcp_tool_call")
     assert_equal(limited.error_type, "rate_limited")
     assert_equal(_outcome(_cache(), _call("get_repo", "{}")).error_type, "validation")
+    # A repo that isn't owner/name is a wrong argument; one the census
+    # doesn't have is its own label, for either tool that takes a repo.
+    assert_equal(_outcome(_cache(), _call("get_repo", '{"repo":"github"}')).error_type, "validation")
+    var gone = _outcome(_cache(), _call("get_repo", '{"repo":"nobody/nothing"}'))
+    assert_equal(gone.status, "tool_error")
+    assert_equal(gone.error_type, "not_found")
+    assert_equal(gone.results, 0)
+    assert_equal(_outcome(_cache(), _call("similar_repos", '{"repo":"nobody/nothing"}')).error_type, "not_found")
 
 
 def test_trim_arguments() raises:

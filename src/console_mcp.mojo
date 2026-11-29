@@ -461,11 +461,18 @@ def listed_tool_names() -> List[String]:
     return out^
 
 
-@fieldwise_init
 struct ToolOut(Movable):
     var json: String
+    """The tool's JSON, or the message for the agent when `error_type` is set."""
     var results: Int
     """How many items it returns (repos, months), for the event."""
+    var error_type: String
+    """The event's label for an answer that is an error (`not_found`), else ""."""
+
+    def __init__(out self, var json: String, results: Int, var error_type: String = String()):
+        self.json = json^
+        self.results = results
+        self.error_type = error_type^
 
 
 def _as_of(c: Cache) -> String:
@@ -603,9 +610,10 @@ def list_repos(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
     return ToolOut(out^, n)
 
 
-def _resolve(c: Cache, repo: String) raises -> Tuple[Int, String]:
+def _resolve(c: Cache, repo: String) -> Tuple[Int, String]:
     """The index of `repo` in `c.libs` (by its name, any case, or an old
-    name), and the name asked for when it was an old one, else ""."""
+    name; -1 when the census doesn't have it), and the name asked for when
+    it was an old one, else ""."""
     var lower = repo.lower()
     for i in range(len(c.libs)):
         if c.libs[i].repo == repo:
@@ -618,8 +626,19 @@ def _resolve(c: Cache, repo: String) raises -> Tuple[Int, String]:
         for i in range(len(c.libs)):
             if c.libs[i].repo == moved:
                 return (i, repo)
-    raise Error(
-        "No repo `", repo, "` in the census (", len(c.libs), " repos); search_repos finds repos by name or topic."
+    return (-1, String())
+
+
+def _no_repo(c: Cache, repo: String) -> ToolOut:
+    """The answer for a well-formed `repo` the census doesn't have: an error
+    for the agent, and `not_found` in the event, apart from the `validation`
+    of arguments that are wrong."""
+    return ToolOut(
+        String(
+            "No repo `", repo, "` in the census (", len(c.libs), " repos); search_repos finds repos by name or topic."
+        ),
+        0,
+        "not_found",
     )
 
 
@@ -631,7 +650,10 @@ def _repo_arg(b: Span[UInt8, _], args: Range) raises -> String:
 
 
 def get_repo(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
-    var found = _resolve(c, _repo_arg(b, args))
+    var repo = _repo_arg(b, args)
+    var found = _resolve(c, repo)
+    if found[0] < 0:
+        return _no_repo(c, repo)
     var i = found[0]
     ref l = c.libs[i]
     var data = c.data(l.repo)
@@ -679,7 +701,10 @@ def get_repo(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
 
 
 def similar_repos(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
-    var found = _resolve(c, _repo_arg(b, args))
+    var repo = _repo_arg(b, args)
+    var found = _resolve(c, repo)
+    if found[0] < 0:
+        return _no_repo(c, repo)
     var limit = _int_arg(b, args, "limit", LIMIT_DEFAULT, LIMIT_MAX)
     ref name = c.libs[found[0]].repo
     var out = String(
@@ -803,7 +828,8 @@ def call_tool(
     c: Cache, name: String, b: Span[UInt8, _], args: Range, qv: List[Float32] = List[Float32]()
 ) raises -> ToolOut:
     """Tool `name` (one of `tool_names`) on `args`; raises with a message for
-    the agent when the arguments are wrong or the repo isn't there."""
+    the agent when the arguments are wrong, and answers with an `error_type`
+    when the repo isn't in the census."""
     if name == "search_repos":
         return search_repos(c, b, args, qv)
     if name == "list_repos":
@@ -1054,6 +1080,10 @@ def handle_mcp(req: Request, c: Cache, mut st: McpState, mut oc: Outcome, model:
             if _is_string(b, qr):
                 qv = _query_vector(model, c, String(text(b, qr).strip()))
         var got = call_tool(c, name, b, args, qv)
+        if got.error_type:
+            oc.status = "tool_error"
+            oc.error_type = got.error_type
+            return _rpc_result(id, _tool_result(got.json, True))
         oc.results = got.results
         return _rpc_result(id, _tool_result(got.json, False))
     except e:
