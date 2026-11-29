@@ -1,1 +1,0 @@
-- **MCP events tell a repo the census lacks from a wrong argument:** a `get_repo` or `similar_repos` call for a well-formed repo that is not in the census is recorded in PostHog with the error type `not_found`, no longer `validation`. (#264)
