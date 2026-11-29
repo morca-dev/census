@@ -242,7 +242,8 @@ struct McpEvent(Copyable, Movable):
     var status: String
     """`ok`, `tool_error`, `rpc_error` or `rate_limited`."""
     var error_type: String
-    """PostHog's label for a failure (`validation`, ...), else ""."""
+    """PostHog's label for a failure (`validation` for arguments that are
+    wrong, `not_found` for a repo the census doesn't have, ...), else ""."""
     var results: Int
     var duration_ms: Int
     var response_bytes: Int
