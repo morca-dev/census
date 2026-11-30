@@ -33,7 +33,10 @@ def test_how_and_signals() raises:
 
 def test_push_only() raises:
     assert_true(push_only("push / push"))
-    assert_true(push_only("name,description,push / push"))
+    # The name or the description says Mojo: a Mojo repo, however small.
+    assert_false(push_only("name,push / push"))
+    assert_false(push_only("description,push / push"))
+    assert_false(push_only("name,description,push / push"))
     # Accepted by GitHub's language or a manifest, even with a push signal.
     assert_false(push_only("push / language"))
     assert_false(push_only("name,push / manifest pixi.toml"))
@@ -46,7 +49,10 @@ def test_is_incidental() raises:
     assert_equal(INCIDENTAL_LINES, 50)
     # mouredev/retos-programacion-2023: 2 lines, entered by a push.
     assert_true(is_incidental("push / push", 2, 5990))
-    assert_true(is_incidental("name,description,push / push", 0, 119))
+    # rd4com/mojo-learning: 0 lines, but its name and description say Mojo.
+    assert_false(is_incidental("name,description,push / push", 0, 119))
+    assert_false(is_incidental("name,push / push", 2, 2))
+    assert_false(is_incidental("description,push / push", 2, 2))
     assert_true(is_incidental("push / push", INCIDENTAL_LINES - 1, 3))
     assert_false(is_incidental("push / push", INCIDENTAL_LINES, 3))
     assert_false(is_incidental("push / push", 4_000, 3))

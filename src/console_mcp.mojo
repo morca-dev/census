@@ -395,7 +395,8 @@ def tools_json() -> String:
                 "List Mojo repos ranked by stars, by commits in the last 30 days (commits), by their last"
                 " commit (recent), or by rising (stars, forks and dependents gained in 30 days; the top 10"
                 " only), optionally only one Mojo version, one category or the ones active in the last year."
-                " Incidental Mojo repos (entered only through a pushed commit that changed a .mojo file, under ",
+                " Incidental Mojo repos (entered only through a pushed commit that changed a .mojo file, with no"
+                " Mojo in their name or description, under ",
                 INCIDENTAL_LINES, " lines of Mojo) are left out unless `incidental` is true.",
                 DATA_NOTE,
             )

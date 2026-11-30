@@ -221,7 +221,8 @@ def _filter_options(q: ListQuery, c: Cache) -> String:
 def incidental_title() -> String:
     """What incidental Mojo means, in a line for a tooltip."""
     return String(
-        "Repos that entered the census only through a pushed commit that changed a .mojo file, and have fewer than ",
+        "Repos that entered the census only through a pushed commit that changed a .mojo file, with no Mojo in",
+        " their name or description, and have fewer than ",
         INCIDENTAL_LINES, " lines of Mojo",
     )
 

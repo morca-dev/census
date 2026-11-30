@@ -8,8 +8,10 @@ GitHub says its main language is Mojo (`language`), a `pixi.toml` or
 changed a `.mojo` or `.🔥` file (`push`). The first two say the repository
 is a Mojo project; the third only that it has some Mojo. A repository is
 incidental when it entered by `push` alone (GitHub's search, which gives
-`language:Mojo` repositories, didn't give it either) and its history, once
-read, has fewer than `INCIDENTAL_LINES` lines of Mojo at its last commit.
+`language:Mojo` repositories, didn't give it either, and its name and
+description don't say Mojo: no `name` or `description` signal) and its
+history, once read, has fewer than `INCIDENTAL_LINES` lines of Mojo at its
+last commit.
 
 Incidental repositories stay in the data and keep their pages; the Repos
 table, the Overview's numbers and top tables and the MCP `list_repos` tool
@@ -45,11 +47,13 @@ def signals_of(found_by: String) -> List[String]:
 
 def push_only(found_by: String) -> Bool:
     """Whether the repository entered only by a pushed commit: accepted by
-    `push`, and not given by GitHub's search for `language:Mojo`."""
+    `push`, not given by GitHub's search for `language:Mojo`, and with no
+    `name` or `description` signal (its name or description says Mojo, so it
+    is a Mojo repository however little code it has yet)."""
     if how_of(found_by) != "push":
         return False
     for ref s in signals_of(found_by):
-        if s == "search":
+        if s == "search" or s == "name" or s == "description":
             return False
     return True
 
@@ -66,7 +70,8 @@ def incidental_why(mojo_lines: Int64) -> String:
     `get_repo`."""
     return String(
         "It entered the census only through a pushed commit that changed a .mojo file (GitHub didn't",
-        " say its main language is Mojo, and no pixi.toml or mojoproject.toml names a Mojo package),",
+        " say its main language is Mojo, no pixi.toml or mojoproject.toml names a Mojo package, and its",
+        " name and description don't mention Mojo),",
         " and it has ", mojo_lines, " line" if mojo_lines == 1 else " lines", " of Mojo now, under ",
         INCIDENTAL_LINES, ". It is left out of the rankings and the overview's numbers by default.",
     )

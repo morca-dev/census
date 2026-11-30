@@ -92,7 +92,7 @@ def _with_incidental() raises -> Cache:
     Mojo that entered by a push: incidental, and the most starred."""
     var c = _cache()
     var l = _lib("someone/exercises", "Exercises in 40 languages", List[String](), 5663)
-    l.found_by = "name,push / push"
+    l.found_by = "push / push"
     l.mojo_lines = 2
     c.lines.append(l.mojo_lines)
     c.files.append(l.mojo_files)
@@ -303,7 +303,7 @@ def test_list_repos_incidental() raises:
     assert_true('"isError":true' in _body(_post(r, _call("list_repos", '{"incidental":"yes"}'))))
     # Its own answer still works, and says why.
     var one = _body(_post(r, _call("get_repo", '{"repo":"someone/exercises"}')))
-    assert_true('"found_by":"name,push / push","incidental":true,"incidental_why":"It entered the census only' in one, one)
+    assert_true('"found_by":"push / push","incidental":true,"incidental_why":"It entered the census only' in one, one)
     var other = _body(_post(r, _call("get_repo", '{"repo":"acme/http"}')))
     assert_true('"incidental":false' in other)
     assert_false("incidental_why" in other)

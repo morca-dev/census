@@ -250,7 +250,8 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   tooling share, the repos rising in stars), the repos by size and age
   (`/repos`, sortable by lines, files or stars with `?sort=`, filterable
   with `?version=1.x` and `?active=1y`; incidental Mojo repos, which
-  entered only by a pushed commit and have fewer than 50 lines of Mojo, are
+  entered only by a pushed commit (no `language`, manifest, search, or Mojo in
+  the name or description) and have fewer than 50 lines of Mojo, are
   left out of it and of the Overview's numbers unless `?incidental=1`:
   `src/incidental.mojo`), search by name, topic or
   description (`/search`), the Mojo versions they moved to over time
