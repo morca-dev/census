@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.30.0 - 2026-11-30
+
+- **Incidental Mojo left out of the rankings**: repos that entered only by a pushed commit and have under 50 lines of Mojo are left out of the Repos table, the Overview and `list_repos` unless asked for with `?incidental=1`. (#268)
+
 ## 1.29.0 - 2026-11-30
 
 - **morca 0.49.0 and dista 0.8.0:** the census builds on morca 0.49.0 (worker groups and GPUs; its migrations 70 to 72 are additive) and dista 0.8.0; no pipeline uses the new features yet. (#266)
