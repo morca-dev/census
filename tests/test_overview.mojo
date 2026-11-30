@@ -4,7 +4,7 @@ sorting and filtering, and the charts' text.
     pixi run test
 """
 
-from std.testing import TestSuite, assert_equal, assert_true
+from std.testing import TestSuite, assert_equal, assert_false, assert_true
 
 from charts import compact, compact_bytes, donut, grid_line, line_chart, nice_ceil
 from jscan import days_from_civil
@@ -16,6 +16,7 @@ from listing import (
     parse_list_query,
     select_repos,
     sorted_by,
+    with_incidental,
     with_version,
 )
 from overview import (
@@ -440,6 +441,83 @@ def test_add_repo_twice_and_recent() raises:
     assert_equal(r.lines_delta[1], 0)
     assert_equal(r.commits30[2], 1)
     assert_equal(r.lines_delta[2], 5)
+
+
+def test_finish_leaves_out_skipped() raises:
+    """An incidental repo (`skip`) counts in no total, bucket or series, and
+    `incidental` says how many were left out."""
+    var skip = Dict[String, Bool]()
+    skip["o/b"] = True
+    var ov = _small().finish(4, skip)
+    var all = _small().finish(4)
+    assert_equal(ov.repos, 3)
+    assert_equal(ov.incidental, 1)
+    assert_equal(all.incidental, 0)
+    assert_equal(ov.with_history, 2)
+    assert_equal(ov.commits, 3)
+    assert_equal(ov.lines, 150 + 10)
+    assert_equal(ov.commits_30, 1)
+    assert_equal(ov.lines_30_ago, 110)
+    assert_equal(ov.active, 1)
+    # b was the pre-1.0 bucket's only repo.
+    assert_false("pre-1.0" in ov.buckets)
+    assert_true("pre-1.0" in all.buckets)
+    var buckets = 0
+    for n in ov.bucket_repos:
+        buckets += n
+    assert_equal(buckets, 3)
+    # The series: b's two commits and its lines are gone from every month.
+    var commits = Int64(0)
+    var commits_all = Int64(0)
+    for v in ov.commits_series:
+        commits += v
+    for v in all.commits_series:
+        commits_all += v
+    assert_equal(commits, 3)
+    assert_equal(commits_all, 5)
+    assert_equal(ov.lines_series[len(ov.lines_series) - 1], 160)
+    assert_equal(ov.repos_series[len(ov.repos_series) - 1], 2)
+    assert_equal(all.repos_series[len(all.repos_series) - 1], 3)
+
+
+def test_select_incidental() raises:
+    """The Repos table leaves incidental repos out unless `incidental=1`,
+    under every sort and filter."""
+    var lines: List[Int64] = [900, 500, 40, 2]
+    var files: List[Int64] = [9, 5, 1, 1]
+    var stars: List[Int64] = [3, 40, 0, 5663]
+    var fams: List[String] = ["1.x", "1.x", "unknown", "unknown"]
+    var active: List[Bool] = [True, True, True, True]
+    var inc: List[Bool] = [False, False, False, True]
+    var none = List[String]()
+    var no_news = List[Int]()
+    var no64 = List[Int64]()
+    var by_stars = select_repos(
+        parse_list_query("stars", "", "", ""), lines, files, stars, fams, active, none, no_news, no64, no64, no64,
+        none, inc,
+    )
+    assert_equal(len(by_stars), 3)
+    assert_equal(by_stars[0], 1)
+    var q = parse_list_query("stars", "", "", "", "", "", "", "1")
+    assert_true(q.incidental)
+    assert_equal(list_url(q), "/repos?sort=stars&incidental=1")
+    var with_them = select_repos(q, lines, files, stars, fams, active, none, no_news, no64, no64, no64, none, inc)
+    assert_equal(len(with_them), 4)
+    assert_equal(with_them[0], 3)
+    var unknown = select_repos(
+        parse_list_query("", "", "unknown", ""), lines, files, stars, fams, active, none, no_news, no64, no64, no64,
+        none, inc,
+    )
+    assert_equal(len(unknown), 1)
+    assert_equal(unknown[0], 2)
+    # Including them isn't a filter, and every link keeps it.
+    assert_false(q.has_filter())
+    assert_equal(list_url(sorted_by(q, "lines")), "/repos?incidental=1")
+    assert_equal(list_url(with_version(q, "1.x")), "/repos?sort=stars&version=1.x&incidental=1")
+    assert_equal(list_url(with_incidental(q, False)), "/repos?sort=stars")
+    assert_false(parse_list_query("", "", "", "", "", "", "", "yes").incidental)
+    # No marks given: nothing is left out.
+    assert_equal(len(select_repos(parse_list_query("", "", "", ""), lines, files, stars, fams, active)), 4)
 
 
 def main() raises:

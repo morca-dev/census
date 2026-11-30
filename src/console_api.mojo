@@ -6,6 +6,7 @@ from flare.http import Request, Response, internal_error, not_found, ok_json, re
 
 from days import day_text
 from deps import other_owners
+from incidental import is_incidental
 from jscan import micros_to_iso
 from committype import typed_commits
 from contributors import RepoContributors
@@ -48,6 +49,7 @@ def overview_json(req: Request, c: Cache) raises -> Response:
         '{"as_of":', _q(micros_to_iso(c.sources.as_of_ms * 1000)),
         ',"days_loaded":', c.sources.days, ',"first_day":', _q(c.sources.first_day),
         ',"last_day":', _q(c.sources.last_day), ',"repos":', ov.repos,
+        ',"incidental_repos_left_out":', ov.incidental,
         ',"repos_with_history":', ov.with_history, ',"repos_30d_ago":', ov.repos_30_ago,
         ',"coverage":{"repos":', ov.repos, ',"repos_with_history":', ov.with_history,
         ',"gharchive_days_loaded":', min(c.sources.archive_days, archive_days_due(c.built_day)),
@@ -218,7 +220,9 @@ def _lib_json(l: Library, category: String = String()) -> String:
         '{"repo":', _q(l.repo), ',"description":', _q(l.description),
         ',"created_at":', _q(micros_to_iso(l.created_at) if l.created_at else ""),
         ',"first_seen":', _q(micros_to_iso(l.first_seen)),
-        ',"found_by":', _q(l.found_by), ',"stars":', l.stars,
+        ',"found_by":', _q(l.found_by),
+        ',"incidental":', "true" if is_incidental(l.found_by, l.mojo_lines, l.commits) else "false",
+        ',"stars":', l.stars,
         ',"forks":', l.forks, ',"license":', _q(l.license),
         ',"size_kb":', l.size_kb, ',"commits":', l.commits,
         ',"mojo_lines":', l.mojo_lines, ',"mojo_files":', l.mojo_files,

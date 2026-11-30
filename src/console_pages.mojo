@@ -40,7 +40,9 @@ def site_pages() -> List[SitePage]:
             "Repos",
             (
                 "Every Mojo repo the census found, by lines of Mojo, files, stars, forks,"
-                " age or dependents, filterable by Mojo version, activity and category."
+                " age or dependents, filterable by Mojo version, activity and category;"
+                " incidental Mojo repos (a few lines of Mojo in another language's repo)"
+                " are left out unless `?incidental=1`."
             ),
             "/api/repos",
         ),
@@ -110,8 +112,8 @@ def api_pages() -> List[SitePage]:
             "All repos",
             (
                 "Every repo with its description, topics, stars, forks, license, lines of"
-                " Mojo, Mojo version, tooling, dependencies and category; `?q=` keeps the"
-                " ones /api/search finds."
+                " Mojo, Mojo version, tooling, dependencies and category, incidental Mojo"
+                " ones included and marked; `?q=` keeps the ones /api/search finds."
             ),
             "",
         ),

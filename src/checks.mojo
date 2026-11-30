@@ -89,6 +89,9 @@ struct RepoFacts(Copyable, Movable):
     var stars: Int64
     var used_by: Int64
     var page: PageFacts
+    var incidental: Bool
+    """Incidental Mojo (`incidental.is_incidental`), which the top tables
+    and the Overview's numbers leave out."""
 
 
 struct Tops(Movable):
@@ -105,6 +108,12 @@ struct Tops(Movable):
     var rising_stars: List[Int64]
     var depended: List[String]
     var depended_used_by: List[Int64]
+    var starred: List[String]
+    """Most stars' names."""
+    var overview_repos: Int
+    """The Overview's repos and the incidental ones it left out; -1 for not
+    checked."""
+    var overview_incidental: Int
 
     def __init__(out self):
         self.active = List[String]()
@@ -118,10 +127,23 @@ struct Tops(Movable):
         self.rising_stars = List[Int64]()
         self.depended = List[String]()
         self.depended_used_by = List[Int64]()
+        self.starred = List[String]()
+        self.overview_repos = -1
+        self.overview_incidental = -1
 
 
 def _differs(name: String, what: String, shown: Int64, own: Int64) -> String:
     return String(name, ": ", what, " ", shown, ", its own ", own)
+
+
+def _none_incidental(
+    mut check: Check, table: String, shown: List[String], at: Dict[String, Int], repos: List[RepoFacts]
+):
+    """Fails `check` for each name of `shown` that is an incidental repo."""
+    for ref n in shown:
+        var k = at.get(n, -1)
+        if k >= 0 and repos[k].incidental:
+            check.fail(String(table, ": ", n, " is incidental"))
 
 
 def run_checks(
@@ -273,7 +295,31 @@ def run_checks(
                     repos[k].used_by,
                 )
             )
-    return [unique^, within^, within30^, names^, nums^, table^, lines^]
+    var left = Check(
+        "incidental_left_out",
+        (
+            "no incidental Mojo repo in Rising, Most stars, Most active or Most"
+            " depended on, and the Overview's repos + the incidental ones it"
+            " left out = the repos"
+        ),
+    )
+    _none_incidental(left, "Rising", tops.rising, at, repos)
+    _none_incidental(left, "Most stars", tops.starred, at, repos)
+    _none_incidental(left, "Most active", tops.active, at, repos)
+    _none_incidental(left, "Most depended on", tops.depended, at, repos)
+    if tops.overview_repos >= 0:
+        var inc = 0
+        for ref r in repos:
+            if r.incidental:
+                inc += 1
+        if tops.overview_incidental != inc or tops.overview_repos + inc != len(repos):
+            left.fail(
+                String(
+                    "Overview: ", tops.overview_repos, " repos and ", tops.overview_incidental,
+                    " incidental left out; ", len(repos), " repos, ", inc, " incidental",
+                )
+            )
+    return [unique^, within^, within30^, names^, nums^, table^, lines^, left^]
 
 
 def when(secs: Int64) -> String:

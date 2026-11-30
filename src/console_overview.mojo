@@ -24,7 +24,7 @@ from console_cache import Cache, refresh_secs
 from console_how import MORCA_UI
 from console_layout import _empty, _help, _n, _page, _this_month
 from console_pages import page_json, page_line
-from console_list import _raw_query
+from console_list import _raw_query, incidental_title
 
 
 def _signed(v: Int64) -> String:
@@ -111,8 +111,9 @@ def _categories_card(c: Cache) -> String:
     if c.embed_snapshot < 0 or len(c.categories) != len(c.libs):
         return String()
     var per = Dict[String, Int]()
-    for ref k in c.categories:
-        if k.byte_length() > 0:
+    for i in range(len(c.categories)):
+        ref k = c.categories[i]
+        if k.byte_length() > 0 and not (i < len(c.incidental) and c.incidental[i]):
             per[k] = per.get(k, 0) + 1
     var total = 0
     for e in per.items():
@@ -367,6 +368,17 @@ comptime ARCHIVE_COVERAGE = MORCA_UI + "/pipelines/gharchive?tab=operate&cov=yea
 """gharchive's coverage calendar on morca, by year: which days are loaded."""
 
 
+def _incidental_note(n: Int) -> String:
+    """The sentence that says how many incidental Mojo repos every number
+    and table here leaves out; empty for none."""
+    if n == 0:
+        return String()
+    return String(
+        " The repo counts, curves and tables here leave out <a href='/repos?incidental=1' title='", incidental_title(), "'>",
+        _n(Int64(n)), " incidental Mojo repo" if n == 1 else " incidental Mojo repos", "</a>.",
+    )
+
+
 def overview(req: Request, c: Cache) raises -> Response:
     if _raw_query(req).byte_length() > 0 and (
         req.query_param("sort").byte_length() > 0
@@ -414,7 +426,8 @@ def overview(req: Request, c: Cache) raises -> Response:
         h.write(
             "<p class=cov><b>Coverage:</b> git histories read for ", hist_a, hist_of, "</a> (", hist_pct,
             "); GH Archive loaded for ", days_a, days_of, "</a> since <span class=nw>", day_text(Int64(ARCHIVE_START)),
-            "</span> (", days_pct, "). Numbers that rest on either are partial and grow as the pipelines catch up.</p>",
+            "</span> (", days_pct, "). Numbers that rest on either are partial and grow as the pipelines catch up.",
+            _incidental_note(ov.incidental), "</p>",
             "<div class=kpis>",
             _kpi(
                 "Repos", String("<a href='/repos'>", _n(Int64(ov.repos)), "</a>"),

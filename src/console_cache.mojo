@@ -45,6 +45,7 @@ from measures import Measure, latest_measures
 from issues import RepoIssues, add_issue_months, read_issue_rows, summarize
 from similar import Embeddings, Neighbor, nearest, read_embeddings
 from categories import categorize
+from incidental import is_incidental, without_incidental
 
 
 comptime REFRESH_SECS = 1800
@@ -112,6 +113,10 @@ struct Cache(Movable):
     var news: List[Int]
     """Bits of `listing.new_bit` for when each repo's first Mojo commit was."""
     var active: List[Bool]
+    var incidental: List[Bool]
+    """Whether each repo is incidental Mojo (`incidental.is_incidental`):
+    the Repos table, the Overview's numbers and its top tables leave those
+    out unless asked."""
     var ov: Overview
     var details: Dict[String, RepoData]
     """Per repo: the lists its page shows, all read at once at each build."""
@@ -191,6 +196,7 @@ struct Cache(Movable):
         self.est_families = List[String]()
         self.news = List[Int]()
         self.active = List[Bool]()
+        self.incidental = List[Bool]()
         self.ov = Overview()
         self.details = Dict[String, RepoData]()
         self.loaded = List[String]()
@@ -229,7 +235,14 @@ struct Cache(Movable):
     def _build(mut self, today: Int, var src: Sources) raises:
         var b = Builder(today)
         var libs = libraries(b)
-        var ov = b.finish(len(libs))
+        var incidental = List[Bool]()
+        var skip = Dict[String, Bool]()
+        for ref l in libs:
+            var inc = is_incidental(l.found_by, l.mojo_lines, l.commits)
+            incidental.append(inc)
+            if inc:
+                skip[l.repo] = True
+        var ov = b.finish(len(libs), skip)
         # Per repo in `libs`' order (biggest first), joined by name: `b.accs`
         # is in mojo.repos' order, so its index is no repo's index in `libs`.
         var names = List[String]()
@@ -315,6 +328,13 @@ struct Cache(Movable):
         self.starred_gain = List[Int64]()
         self.starred_forks = List[Int64]()
         self.starred_used_by = List[Int64]()
+        # The top tables rank no incidental repo.
+        score_list = without_incidental(score_list, incidental)
+        var top_stars = without_incidental(stars, incidental)
+        var top_commits30 = without_incidental(commits30, incidental)
+        var top_users = List[List[String]]()
+        for i in range(len(libs)):
+            top_users.append(List[String]() if incidental[i] else users[i].copy())
         for i in top_gains(score_list, RISING_SHOWN):
             var g = gains.get(libs[i].repo, Gain(0, 0))
             self.rising.append(libs[i].repo)
@@ -323,13 +343,13 @@ struct Cache(Movable):
             self.rising_used_by.append(Int64(len(libs[i].used_by)))
             self.rising_score.append(score_list[i])
             self.rising_stars.append(libs[i].stars)
-        for i in top_gains(stars, STARRED_SHOWN):
+        for i in top_gains(top_stars, STARRED_SHOWN):
             self.starred.append(libs[i].repo)
             self.starred_stars.append(libs[i].stars)
             self.starred_gain.append(gains.get(libs[i].repo, Gain(0, 0)).stars)
             self.starred_forks.append(libs[i].forks)
             self.starred_used_by.append(Int64(len(libs[i].used_by)))
-        self.depended = most_depended(names, users, stars, forks, DEPENDED_SHOWN)
+        self.depended = most_depended(names, top_users, stars, forks, DEPENDED_SHOWN)
         var details = Dict[String, RepoData]()
         for e in histories().items():
             if _duplicate(e.key, key_of, name_of):
@@ -386,7 +406,7 @@ struct Cache(Movable):
         self.active_repos = List[String]()
         self.active_commits = List[Int64]()
         self.active_lines = List[Int64]()
-        for i in top_gains(commits30, ACTIVE_SHOWN):
+        for i in top_gains(top_commits30, ACTIVE_SHOWN):
             self.active_repos.append(libs[i].repo)
             self.active_commits.append(commits30[i])
             self.active_lines.append(lines_delta[i])
@@ -402,6 +422,7 @@ struct Cache(Movable):
         self.est_families = est_families^
         self.news = news^
         self.active = active^
+        self.incidental = incidental^
         self.libs = libs^
         self.history = history^
         var keep = Dict[String, Bool]()

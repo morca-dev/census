@@ -12,11 +12,13 @@ from listing import (
     with_active,
     with_category,
     with_estimate,
+    with_incidental,
     with_new,
     with_version,
 )
 from model import Library, day
 from categories import category_keys, category_title
+from incidental import INCIDENTAL_LINES
 from querymodel import Related, related
 from search import names_score, url_decode, url_encode
 
@@ -91,6 +93,7 @@ def _list_query(req: Request) -> ListQuery:
         req.query_param("sort"), req.query_param("dir"),
         url_decode(req.query_param("version")), req.query_param("active"),
         req.query_param("new"), req.query_param("estimate"), req.query_param("category"),
+        req.query_param("incidental"),
     )
 
 
@@ -107,12 +110,27 @@ def _raw_query(req: Request) -> String:
     return s^
 
 
+def _left_out(q: ListQuery, c: Cache, i: Int) -> Bool:
+    """Whether repo `i` is incidental and `q` leaves those out."""
+    return not q.incidental and i < len(c.incidental) and c.incidental[i]
+
+
+def incidental_count(c: Cache) -> Int:
+    var n = 0
+    for b in c.incidental:
+        if b:
+            n += 1
+    return n
+
+
 def _filter_options(q: ListQuery, c: Cache) -> String:
     """The version families and the activity filter as links, with how many
     repos each has under the other filter; the ones in use are marked."""
     var per = Dict[String, Int]()
     var total = 0
     for i in range(len(c.libs)):
+        if _left_out(q, c, i):
+            continue
         if q.active and not c.active[i]:
             continue
         if q.new.byte_length() > 0 and c.news[i] & new_bit(q.new) == 0:
@@ -155,6 +173,8 @@ def _filter_options(q: ListQuery, c: Cache) -> String:
         var cats = Dict[String, Int]()
         var all = 0
         for i in range(len(c.libs)):
+            if _left_out(q, c, i):
+                continue
             if q.active and not c.active[i]:
                 continue
             if q.new.byte_length() > 0 and c.news[i] & new_bit(q.new) == 0:
@@ -185,8 +205,26 @@ def _filter_options(q: ListQuery, c: Cache) -> String:
             "<a class='chip", " on" if q.new == news[k] else "", "' href='",
             html_escape(list_url(with_new(q, news[k]))), "'>", titles[k], "</a>",
         )
+    var inc = incidental_count(c)
+    if inc > 0:
+        h.write(
+            "<span class=label title='", incidental_title(), "'>Incidental Mojo</span>",
+            "<a class='chip", " on" if not q.incidental else "", "' href='",
+            html_escape(list_url(with_incidental(q, False))), "'>left out</a>",
+            "<a class='chip", " on" if q.incidental else "", "' href='",
+            html_escape(list_url(with_incidental(q, True))), "'>included (", inc, ")</a>",
+        )
     h.write("</div>")
     return h^
+
+
+def incidental_title() -> String:
+    """What incidental Mojo means, in a line for a tooltip."""
+    return String(
+        "Repos that entered the census only through a pushed commit that changed a .mojo file, with no Mojo in",
+        " their name or description, and have fewer than ",
+        INCIDENTAL_LINES, " lines of Mojo",
+    )
 
 
 def _filter_chips(q: ListQuery) -> String:
@@ -231,7 +269,7 @@ def repos_page(req: Request, c: Cache) raises -> Response:
             q, c.lines, c.files, c.stars,
             c.est_buckets if q.estimate else c.buckets, c.active,
             c.est_families if q.estimate else c.families, c.news, c.commits30,
-            c.forks, c.used_by, c.categories,
+            c.forks, c.used_by, c.categories, c.incidental,
         )
         var h = String(
             "<h1>Mojo repos</h1><p class=sub>Mojo repos, versions and growth, counted",
@@ -247,10 +285,20 @@ def repos_page(req: Request, c: Cache) raises -> Response:
                 )
             )
             return _page("Repos", h^, "repos", description=page_line("/repos"), alternate=page_json("/repos"))
+        var inc = incidental_count(c)
+        var counted = len(c.libs) if q.incidental else len(c.libs) - inc
+        var inc_note = String()
+        if inc > 0:
+            inc_note = String(
+                " <a href='", html_escape(list_url(with_incidental(q, not q.incidental))), "' title='",
+                incidental_title(), "'>", String(inc) if not q.incidental else String("The"), " incidental Mojo ",
+                "repo" if inc == 1 and not q.incidental else "repos",
+                String(" left out") if not q.incidental else String(" are included"), "</a>.",
+            )
         h.write(
             "<p class=lead><strong>", len(idx), " repo" if len(idx) == 1 else " repos",
-            "</strong>", " of " if q.has_filter() else "", String(len(c.libs)) if q.has_filter() else "",
-            " found in GH Archive.",
+            "</strong>", " of " if q.has_filter() else "", String(counted) if q.has_filter() else "",
+            " found in GH Archive.", inc_note,
             _help(
                 "h-repos", "the Repos table",
                 "Size is lines of Mojo at the last commit read; age is since GitHub created the"
