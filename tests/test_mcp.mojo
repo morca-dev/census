@@ -87,9 +87,36 @@ def _state(per_minute: Int = 60, key: String = String()) raises -> Int:
     return Int(p)
 
 
-def _router(state: Int) raises -> Router:
+def _with_incidental() raises -> Cache:
+    """`_cache` and a third repo, an exercise collection with 2 lines of
+    Mojo that entered by a push: incidental, and the most starred."""
+    var c = _cache()
+    var l = _lib("someone/exercises", "Exercises in 40 languages", List[String](), 5663)
+    l.found_by = "name,push / push"
+    l.mojo_lines = 2
+    c.lines.append(l.mojo_lines)
+    c.files.append(l.mojo_files)
+    c.stars.append(l.stars)
+    c.forks.append(l.forks)
+    c.used_by.append(0)
+    c.buckets.append("pre-1.0")
+    c.families.append("25.x")
+    c.est_buckets.append("pre-1.0")
+    c.est_families.append("25.x")
+    c.news.append(0)
+    c.active.append(True)
+    c.commits30.append(1)
+    c.categories.append("")
+    c.history.append(Int64(l.commits))
+    c.libs.append(l^)
+    c.incidental = [False, False, True]
+    c.ov.incidental = 1
+    return c^
+
+
+def _router(state: Int, incidental: Bool = False) raises -> Router:
     var p = unsafe_alloc[Swap[Cache]](1)
-    p.unsafe_write(Swap[Cache](_cache()))
+    p.unsafe_write(Swap[Cache](_with_incidental() if incidental else _cache()))
     var pc = unsafe_alloc[Swap[CheckRun]](1)
     pc.unsafe_write(Swap[CheckRun](CheckRun()))
     var pm = unsafe_alloc[Swap[QueryModel]](1)
@@ -260,6 +287,30 @@ def test_list_repos() raises:
     assert_true('"total":1' in rising)
     var recent = _body(_post(r, _call("list_repos", '{"sort":"recent","active":true}')))
     assert_true('"total":2' in recent)
+
+
+def test_list_repos_incidental() raises:
+    var r = _router(_state(), incidental=True)
+    var s = _body(_post(r, _call("list_repos", "{}")))
+    assert_true('"total":2,"incidental_left_out":1' in s, s)
+    assert_false("someone/exercises" in s)
+    var all = _body(_post(r, _call("list_repos", '{"incidental":true}')))
+    assert_true('"total":3,"incidental_left_out":0' in all, all)
+    # The most starred comes first once included, marked.
+    assert_true('"results":[{"repo":"someone/exercises"' in all, all)
+    assert_true('"incidental":true' in all)
+    assert_true('"url":"https://mojourney.dev/repos?sort=stars&incidental=1"' in all)
+    assert_true('"isError":true' in _body(_post(r, _call("list_repos", '{"incidental":"yes"}'))))
+    # Its own answer still works, and says why.
+    var one = _body(_post(r, _call("get_repo", '{"repo":"someone/exercises"}')))
+    assert_true('"found_by":"name,push / push","incidental":true,"incidental_why":"It entered the census only' in one, one)
+    var other = _body(_post(r, _call("get_repo", '{"repo":"acme/http"}')))
+    assert_true('"incidental":false' in other)
+    assert_false("incidental_why" in other)
+    # Search still finds it.
+    assert_true("someone/exercises" in _body(_post(r, _call("search_repos", '{"query":"exercises"}'))))
+    assert_true('"incidental_repos_left_out":1' in _body(_post(r, _call("overview", "{}"))))
+    assert_true('"incidental":{"type":"boolean"' in _body(_post(r, '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')))
 
 
 def test_get_repo() raises:

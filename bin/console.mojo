@@ -6,7 +6,8 @@ mojo.repo_deps, mojo.dep_forks and mojo.dep_names.
 
 Pages: `/` the overview (cards, repos per Mojo version, growth curves),
 `/repos` the repos by size and age (`?sort=lines|files|stars|forks|used_by&dir=asc|desc`,
-`?version=1.x`, `?active=1y`), `/search?q=` finds repos by name, GitHub topic
+`?version=1.x`, `?active=1y`, `?incidental=1` to include the incidental Mojo
+repos it leaves out, `incidental.mojo`), `/search?q=` finds repos by name, GitHub topic
 or description, then by meaning (the query embedded with mojo_embed's model,
 which the console downloads on its first start; CONSOLE_SEMANTIC=0 turns it off), `/migrations` the migrations to each Mojo version over time,
 `/how`, `/how/optimizations` and `/how/changelog` how the census is built,
@@ -66,7 +67,7 @@ def _check(c: Cache, t: Int64) raises -> CheckRun:
         repos.append(
             RepoFacts(
                 l.repo, l.commits, c.commits30[i], c.history[i], l.mojo_lines, l.stars,
-                Int64(len(l.used_by)), page^,
+                Int64(len(l.used_by)), page^, c.incidental[i] if i < len(c.incidental) else False,
             )
         )
     var tops = Tops()
@@ -79,6 +80,9 @@ def _check(c: Cache, t: Int64) raises -> CheckRun:
     tops.rising_used_by = c.rising_used_by.copy()
     tops.rising_score = c.rising_score.copy()
     tops.rising_stars = c.rising_stars.copy()
+    tops.starred = c.starred.copy()
+    tops.overview_repos = c.ov.repos
+    tops.overview_incidental = c.ov.incidental
     # An owner/* row is checked by its repos.
     for ref d in c.depended:
         for m in d.members:

@@ -1,16 +1,16 @@
 """The Repos table's query: which column it sorts by, which filters it has,
 and the repositories that pass, from plain arrays so the tests need no lake.
 
-    /repos?sort=lines|files|stars|forks|used_by|commits30&dir=asc|desc&version=1.2&active=1y&new=month&category=ml
+    /repos?sort=lines|files|stars|forks|used_by|commits30&dir=asc|desc&version=1.2&active=1y&new=month&category=ml&incidental=1
 
 The default is the order the repositories come in (most lines of Mojo
-first), which is `sort=lines&dir=desc`.
+first), which is `sort=lines&dir=desc`. Incidental Mojo repositories
+(`incidental.is_incidental`) are left out unless `incidental=1`.
 """
 
 from categories import is_category
 
 
-@fieldwise_init
 struct ListQuery(Copyable, Movable):
     var sort: String
     """`lines`, `files`, `stars`, `forks`, `used_by` (census repos that
@@ -29,6 +29,29 @@ struct ListQuery(Copyable, Movable):
     estimates (`?estimate=1`); only the version filter looks at it."""
     var category: String
     """A category key (`categories.category_keys`); empty for any."""
+    var incidental: Bool
+    """Include the incidental Mojo repositories (`?incidental=1`), which are
+    left out by default."""
+
+    def __init__(
+        out self,
+        sort: String,
+        asc: Bool,
+        version: String,
+        active: Bool,
+        new: String,
+        estimate: Bool,
+        category: String,
+        incidental: Bool = False,
+    ):
+        self.sort = sort
+        self.asc = asc
+        self.version = version
+        self.active = active
+        self.new = new
+        self.estimate = estimate
+        self.category = category
+        self.incidental = incidental
 
     def is_default_order(self) -> Bool:
         return self.sort == "lines" and not self.asc
@@ -48,6 +71,7 @@ def parse_list_query(
     new: String = String(),
     estimate: String = String(),
     category: String = String(),
+    incidental: String = String(),
 ) -> ListQuery:
     """The query from the raw parameters; what isn't recognised is the
     default."""
@@ -60,7 +84,7 @@ def parse_list_query(
     var cat = String()
     if is_category(category):
         cat = category
-    return ListQuery(s, dir == "asc", String(version.strip()), active == "1y", n, estimate == "1", cat^)
+    return ListQuery(s, dir == "asc", String(version.strip()), active == "1y", n, estimate == "1", cat^, incidental == "1")
 
 
 def list_url(q: ListQuery, base: String = "/repos") -> String:
@@ -80,6 +104,8 @@ def list_url(q: ListQuery, base: String = "/repos") -> String:
         parts.append(String("estimate=1"))
     if q.category.byte_length() > 0:
         parts.append(String("category=", q.category))
+    if q.incidental:
+        parts.append(String("incidental=1"))
     if len(parts) == 0:
         return base
     var out = String(base, "?")
@@ -94,24 +120,24 @@ def sorted_by(q: ListQuery, column: String) -> ListQuery:
     """`q` after clicking `column`'s header: the same column flips the
     direction, another starts largest first."""
     if q.sort == column:
-        return ListQuery(q.sort, not q.asc, q.version, q.active, q.new, q.estimate, q.category)
-    return ListQuery(column, False, q.version, q.active, q.new, q.estimate, q.category)
+        return ListQuery(q.sort, not q.asc, q.version, q.active, q.new, q.estimate, q.category, q.incidental)
+    return ListQuery(column, False, q.version, q.active, q.new, q.estimate, q.category, q.incidental)
 
 
 def with_version(q: ListQuery, version: String) -> ListQuery:
-    return ListQuery(q.sort, q.asc, version, q.active, q.new, q.estimate, q.category)
+    return ListQuery(q.sort, q.asc, version, q.active, q.new, q.estimate, q.category, q.incidental)
 
 
 def with_estimate(q: ListQuery, estimate: Bool) -> ListQuery:
-    return ListQuery(q.sort, q.asc, q.version, q.active, q.new, estimate, q.category)
+    return ListQuery(q.sort, q.asc, q.version, q.active, q.new, estimate, q.category, q.incidental)
 
 
 def with_active(q: ListQuery, active: Bool) -> ListQuery:
-    return ListQuery(q.sort, q.asc, q.version, active, q.new, q.estimate, q.category)
+    return ListQuery(q.sort, q.asc, q.version, active, q.new, q.estimate, q.category, q.incidental)
 
 
 def with_new(q: ListQuery, new: String) -> ListQuery:
-    return ListQuery(q.sort, q.asc, q.version, q.active, new, q.estimate, q.category)
+    return ListQuery(q.sort, q.asc, q.version, q.active, new, q.estimate, q.category, q.incidental)
 
 
 comptime NEW_MONTH = 1
@@ -120,7 +146,11 @@ comptime NEW_30D = 4
 
 
 def with_category(q: ListQuery, category: String) -> ListQuery:
-    return ListQuery(q.sort, q.asc, q.version, q.active, q.new, q.estimate, category)
+    return ListQuery(q.sort, q.asc, q.version, q.active, q.new, q.estimate, category, q.incidental)
+
+
+def with_incidental(q: ListQuery, incidental: Bool) -> ListQuery:
+    return ListQuery(q.sort, q.asc, q.version, q.active, q.new, q.estimate, q.category, incidental)
 
 
 def new_bit(new: String) -> Int:
@@ -145,12 +175,16 @@ def select_repos(
     forks: List[Int64] = List[Int64](),
     used_by: List[Int64] = List[Int64](),
     categories: List[String] = List[String](),
+    incidental: List[Bool] = List[Bool](),
 ) -> List[Int]:
     """The indices of the repositories that pass `q`'s filters, in its
     order. The arrays are one entry per repository, in the default order;
-    equal values stay in that order."""
+    equal values stay in that order. A repository `incidental` marks is
+    left out unless `q.incidental`."""
     var idx = List[Int]()
     for i in range(len(lines)):
+        if not q.incidental and i < len(incidental) and incidental[i]:
+            continue
         if q.version.byte_length() > 0 and families[i] != q.version:
             if len(legacy) == 0 or legacy[i] != q.version:
                 continue

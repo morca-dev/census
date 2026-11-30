@@ -31,7 +31,11 @@ def _pt(day: Int64, lines: Int64) -> Point:
 
 
 def _repo(
-    name: String, var pts: List[Point], stars: Int64 = 5, used_by: Int64 = 1
+    name: String,
+    var pts: List[Point],
+    stars: Int64 = 5,
+    used_by: Int64 = 1,
+    incidental: Bool = False,
 ) -> RepoFacts:
     """A repo whose numbers all agree with its commit list."""
     var p = page_facts(pts, CUT)
@@ -44,6 +48,7 @@ def _repo(
         stars,
         used_by,
         p^,
+        incidental,
     )
 
 
@@ -105,7 +110,7 @@ def test_page_facts() raises:
 
 def test_all_agree() raises:
     var checks = run_checks(3, _good(), _tops())
-    assert_equal(len(checks), 7)
+    assert_equal(len(checks), 8)
     assert_equal(len(_failing(checks)), 0)
 
 
@@ -187,6 +192,39 @@ def test_lines_not_last_commit() raises:
         _rows(checks, "lines_match_last_commit")[0],
         "o/big: 500 lines, last commit 1000",
     )
+
+
+def test_incidental_left_out() raises:
+    """An incidental repo in a top table, or an Overview whose counts don't
+    add up to the repos, fails `incidental_left_out`."""
+    var repos = _good()
+    repos.append(_repo("o/exercises", [_pt(110, 2)], 5663, 0, True))
+    var tops = _tops()
+    tops.starred = ["o/big"]
+    tops.overview_repos = 3
+    tops.overview_incidental = 1
+    assert_equal(len(_failing(run_checks(4, repos, tops))), 0)
+    tops.starred = ["o/exercises", "o/big"]
+    tops.rising = ["o/big", "o/exercises"]
+    tops.rising_gain = [7, 1]
+    tops.rising_forks = [2, 0]
+    tops.rising_used_by = [3, 0]
+    tops.rising_score = [rising_score(7, 2, 3), rising_score(1, 0, 0)]
+    tops.rising_stars = [40, 5663]
+    var checks = run_checks(4, repos, tops)
+    var bad = _failing(checks)
+    assert_equal(len(bad), 1)
+    assert_equal(bad[0], "incidental_left_out")
+    var rows = _rows(checks, "incidental_left_out")
+    assert_equal(rows[0], "Rising: o/exercises is incidental")
+    assert_equal(rows[1], "Most stars: o/exercises is incidental")
+    # The Overview counted it.
+    var t2 = _tops()
+    t2.overview_repos = 4
+    t2.overview_incidental = 0
+    var rows2 = _rows(run_checks(4, repos, t2), "incidental_left_out")
+    assert_equal(len(rows2), 1)
+    assert_equal(rows2[0], "Overview: 4 repos and 0 incidental left out; 4 repos, 1 incidental")
 
 
 def test_rows_capped() raises:

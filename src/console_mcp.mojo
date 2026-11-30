@@ -51,7 +51,8 @@ from swap import Swap
 
 from console_cache import Cache
 from console_layout import SITE_URL, census_version
-from console_list import _matches, meaning_hits
+from console_list import _matches, incidental_count, meaning_hits
+from incidental import INCIDENTAL_LINES, incidental_why, is_incidental
 from mcp_events import (
     ClientIds, EventQueue, HEADER_MAX, INTENT_MAX, MISSING_CAPABILITY, McpEvent, client_of_agent, cut, event_json, js,
     session_id, trim_arguments,
@@ -393,7 +394,9 @@ def tools_json() -> String:
             String(
                 "List Mojo repos ranked by stars, by commits in the last 30 days (commits), by their last"
                 " commit (recent), or by rising (stars, forks and dependents gained in 30 days; the top 10"
-                " only), optionally only one Mojo version, one category or the ones active in the last year.",
+                " only), optionally only one Mojo version, one category or the ones active in the last year."
+                " Incidental Mojo repos (entered only through a pushed commit that changed a .mojo file, under ",
+                INCIDENTAL_LINES, " lines of Mojo) are left out unless `incidental` is true.",
                 DATA_NOTE,
             )
         ),
@@ -401,6 +404,8 @@ def tools_json() -> String:
         '"sort":{"type":"string","enum":["stars","commits","recent","rising"],"default":"stars"},',
         VERSION_PROP, ",", category_prop,
         ',"active":{"type":"boolean","description":"Only repos with a commit in the last 12 months."},',
+        '"incidental":{"type":"boolean","default":false,"description":"Include the incidental Mojo repos:',
+        ' multi-language collections and the like with only a few lines of Mojo. Rising never has them."},',
         limit_prop, "}}},",
         '{"name":"get_repo","title":"One Mojo repo","description":',
         js(
@@ -508,6 +513,7 @@ def repo_brief(c: Cache, i: Int) -> String:
         ',"tooling":', js(l.tooling), ',"used_by":', len(l.used_by),
         ',"category":', js(c.categories[i]) if i < len(c.categories) and c.categories[i].byte_length() > 0 else "null",
         ',"archived":', "true" if l.archived else "false",
+        ',"incidental":', "true" if i < len(c.incidental) and c.incidental[i] else "false",
     )
 
 
@@ -573,6 +579,7 @@ def list_repos(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
     var version = _str_arg(b, args, "version")
     var category = _category_arg(b, args)
     var active = _bool_arg(b, args, "active")
+    var incidental = _bool_arg(b, args, "incidental")
     var limit = _int_arg(b, args, "limit", LIMIT_DEFAULT, LIMIT_MAX)
     var idx = List[Int]()
     var url = String(SITE_URL, "/repos")
@@ -585,11 +592,11 @@ def list_repos(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
     elif sort == "stars" or sort == "commits" or sort == "recent":
         var q = ListQuery(
             "stars" if sort == "stars" else ("commits30" if sort == "commits" else "lines"), False, version, active,
-            String(), False, category,
+            String(), False, category, incidental,
         )
         idx = select_repos(
             q, c.lines, c.files, c.stars, c.buckets, c.active, c.families, c.news, c.commits30, c.forks,
-            c.used_by, c.categories,
+            c.used_by, c.categories, c.incidental,
         )
         if sort == "recent":
             var last = List[Int64]()
@@ -601,7 +608,8 @@ def list_repos(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
     else:
         raise Error("`sort` must be stars, commits, recent or rising.")
     var out = String(
-        '{"as_of":', _as_of(c), ',"url":', js(url), ',"sort":', js(sort), ',"total":', len(idx), ',"results":[',
+        '{"as_of":', _as_of(c), ',"url":', js(url), ',"sort":', js(sort), ',"total":', len(idx),
+        ',"incidental_left_out":', 0 if incidental and sort != "rising" else incidental_count(c), ',"results":[',
     )
     var n = min(limit, len(idx))
     for k in range(n):
@@ -664,6 +672,12 @@ def get_repo(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
         ',"description":', js(l.description), ',"topics":', _strs(l.topics), ',"license":', js(l.license),
         ',"stars":', l.stars, ',"forks":', l.forks, ',"open_issues":', l.open_issues,
         ',"archived":', "true" if l.archived else "false",
+        ',"found_by":', js(l.found_by),
+        ',"incidental":', "true" if is_incidental(l.found_by, l.mojo_lines, l.commits) else "false",
+    )
+    if is_incidental(l.found_by, l.mojo_lines, l.commits):
+        out.write(',"incidental_why":', js(incidental_why(l.mojo_lines)))
+    out.write(
         ',"category":', js(c.categories[i]) if i < len(c.categories) and c.categories[i].byte_length() > 0 else "null",
         ',"created_at":', _iso_or_null(l.created_at), ',"last_commit":', _iso_or_null(l.last_commit),
         ',"commits":', l.commits, ',"commits_30d":', c.commits30[i] if i < len(c.commits30) else 0,
@@ -794,6 +808,7 @@ def overview_tool(c: Cache) -> ToolOut:
     ref ov = c.ov
     var out = String(
         '{"as_of":', _as_of(c), ',"url":', js(String(SITE_URL, "/")), ',"repos":', ov.repos,
+        ',"incidental_repos_left_out":', ov.incidental,
         ',"repos_with_history":', ov.with_history, ',"repos_30d_ago":', ov.repos_30_ago,
         ',"active_repos":', ov.active, ',"new_repos_this_month":', ov.new_this_month,
         ',"new_repos_last_month":', ov.new_last_month, ',"commits":', ov.commits,

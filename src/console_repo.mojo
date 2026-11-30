@@ -6,6 +6,7 @@ from flare.http import Request, Response, html_escape, internal_error, not_found
 from contributors import RepoContributors
 from days import day_text
 from deps import other_owners
+from incidental import incidental_why, is_incidental
 from model import Library, MonthActivity, Point, day
 from similar import Neighbor
 from categories import CATEGORIES_VERSION, VOTERS, category_title
@@ -525,6 +526,16 @@ def _version_stat(l: Library) -> String:
     return _stat("Mojo version", _or_dash(String()), note)
 
 
+def _incidental_line(l: Library) -> String:
+    """For an incidental Mojo repo, the line that says so and why; else ""."""
+    if not is_incidental(l.found_by, l.mojo_lines, l.commits):
+        return String()
+    return String(
+        "<p class=cov><b>Counted as incidental Mojo.</b> ", html_escape(incidental_why(l.mojo_lines)),
+        " <a href='/repos?incidental=1'>The Repos table with them</a>.</p>",
+    )
+
+
 def _formerly(aliases: List[String]) -> String:
     """" · formerly a/b, c/d": the names a renamed or transferred repo had,
     or ""."""
@@ -564,7 +575,7 @@ def repo_page(req: Request, c: Cache) raises -> Response:
             _formerly(l.aliases),
             String(" &middot; GitHub says <strong>", html_escape(l.state), "</strong>")
                 if l.state.byte_length() > 0 and l.state != "ok" and l.state != "renamed" else String(),
-            "</p><div class=stats>",
+            "</p>", _incidental_line(l), "<div class=stats>",
             _stat("Stars", _n(l.stars), String("as of ", day_text(l.stats_as_of)) if l.stats_as_of > 0 else String("when found")),
             _stat("Forks", _n(l.forks), String("as of ", day_text(l.stats_as_of)) if l.stats_as_of > 0 else String("when found")),
             _deps_stat(l),

@@ -554,5 +554,55 @@ def test_most_stars() raises:
     assert_true('"most_starred":[{"repo":"acme/tomlkit","stars":12,"stars_30d":4,"forks":3,"used_by":1}]' in j)
 
 
+def test_incidental_repos() raises:
+    """An incidental repo is left out of the Repos table unless
+    `?incidental=1`, and its own page and JSON still work and say so."""
+    var c = _cache()
+    var l = _lib("someone/exercises", "Exercises in 40 languages", List[String]())
+    l.found_by = "push / push"
+    l.mojo_lines = 2
+    l.stars = 5663
+    c.lines.append(l.mojo_lines)
+    c.files.append(l.mojo_files)
+    c.stars.append(l.stars)
+    c.forks.append(l.forks)
+    c.used_by.append(0)
+    c.buckets.append("25.x")
+    c.families.append("25.x")
+    c.est_buckets.append("25.x")
+    c.est_families.append("25.x")
+    c.news.append(0)
+    c.active.append(True)
+    c.commits30.append(1)
+    c.categories.append("")
+    c.history.append(Int64(l.commits))
+    c.libs.append(l^)
+    c.incidental = [False, False, True]
+    c.ov.repos = 2
+    c.ov.incidental = 1
+    var r = _router_of(c^)
+    var page = _body(_get(r, "/repos?sort=stars"))
+    assert_false("href='/repos/someone/exercises'" in page)
+    assert_true("<strong>2 repos</strong> found in GH Archive." in page, page)
+    assert_true(">1 incidental Mojo repo left out</a>" in page)
+    assert_true("href='/repos?sort=stars&amp;incidental=1'" in page)
+    var all = _body(_get(r, "/repos?sort=stars&incidental=1"))
+    assert_true("<strong>3 repos</strong> found in GH Archive." in all)
+    assert_true(">The incidental Mojo repos are included</a>" in all)
+    var first = all.find("<a class=repo href='/repos/").or_else(-1)
+    assert_true(first > 0 and String(all[byte=first:]).startswith("<a class=repo href='/repos/someone/exercises'"))
+    # The column headers keep the choice.
+    assert_true("href='/repos?sort=files&amp;incidental=1'" in all)
+    var own = _body(_get(r, "/repos/someone/exercises"))
+    assert_true("<b>Counted as incidental Mojo.</b> It entered the census only through a pushed commit" in own)
+    assert_false("Counted as incidental Mojo" in _body(_get(r, "/repos/acme/tomlkit")))
+    var j = _body(_get(r, "/api/repos"))
+    assert_true('"repo":"someone/exercises"' in j)
+    assert_true('"found_by":"push / push","incidental":true' in j)
+    var home = _body(_get(r, "/"))
+    assert_true(">1 incidental Mojo repo</a>." in home)
+    assert_true('"incidental_repos_left_out":1' in _body(_get(r, "/api/overview")))
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
