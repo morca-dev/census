@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.29.0 - 2026-11-30
+
+- **morca 0.49.0 and dista 0.8.0:** the census builds on morca 0.49.0 (worker groups and GPUs; its migrations 70 to 72 are additive) and dista 0.8.0; no pipeline uses the new features yet. (#266)
+
 ## 1.28.2 - 2026-11-29
 
 - **MCP events tell a repo the census lacks from a wrong argument:** a `get_repo` or `similar_repos` call for a well-formed repo that is not in the census is recorded in PostHog with the error type `not_found`, no longer `validation`. (#264)
