@@ -21,7 +21,6 @@ from morca.tables import BatchBuilder
 from parquet import RecordBatch
 
 from cols import col, i64_at, str_at
-from detect import long_of
 from fetch import github
 from jscan import Range, each, field, text
 from lake import migration_ci_schema, try_load
