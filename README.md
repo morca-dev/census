@@ -244,6 +244,22 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   key (morca.toml) with mojo_history, mojo_retool and mojo_versions, so the
   writers of these tables take turns. `src/refresh.mojo` has the selection;
   `tests/test_refresh.mojo` tests it.
+- **`pipelines/mojo_ci.mojo`**: daily at 09:00 UTC, what each repository's
+  own CI said of the commits that moved it to another Mojo version. For each
+  `mojo_version` row of `mojo.migrations` no older than 270 days it asks
+  GitHub for the workflow runs on that commit (`GET
+  /repos/{owner}/{repo}/actions/runs?head_sha=…`, one request a commit) and
+  keeps one row per repository and commit in `mojo.migration_ci`: `passed`,
+  `failed`, `running` or `none`, with the runs counted. Only the
+  repository's own workflows count (a run GitHub starts by itself, such as
+  code scanning's default setup, has a `path` under `dynamic/`), and what a
+  workflow does isn't looked at. A commit is asked again each day until it
+  is three days old and nothing is still running, then never again; GitHub
+  stops listing a commit's runs after some months, so the row is the record.
+  Newest first, at most `MOJO_CI_MAX_REQUESTS` (1500) a run. The repo pages
+  show the answer beside each migration, and `/migrations` counts, per Mojo
+  version, the repositories whose CI passed or failed on the commit that
+  moved them. `src/ci.mojo` has the rules; `tests/test_ci.mojo` tests them.
 - **`bin/console.mojo`**: an overview (`/`: repos, commits and lines of
   Mojo with their change over 30 days, repos per Mojo version family,
   monthly curves from `mojo.commits`, adoption of the newest version,

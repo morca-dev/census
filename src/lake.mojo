@@ -37,6 +37,7 @@ comptime LIVE_COMMITS = "mojo.live_commits"
 comptime LIVE_HEADS = "mojo.live_heads"
 comptime MEASURES = "mojo.measures"
 comptime REFRESHED = "mojo.refreshed"
+comptime MIGRATION_CI = "mojo.migration_ci"
 
 comptime EVENTS_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -572,6 +573,30 @@ shows the newest of each (`measures.latest_measures`)."""
 
 def measures_schema() raises -> Schema:
     return Schema.parse(MEASURES_SCHEMA)
+
+
+comptime MIGRATION_CI_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"repo","required":true,"type":"string"},'
+    '{"id":2,"name":"sha","required":true,"type":"string"},'
+    '{"id":3,"name":"committed_at","required":true,"type":"timestamptz"},'
+    '{"id":4,"name":"state","required":true,"type":"string"},'
+    '{"id":5,"name":"runs","required":true,"type":"long"},'
+    '{"id":6,"name":"passed","required":true,"type":"long"},'
+    '{"id":7,"name":"failed","required":true,"type":"long"},'
+    '{"id":8,"name":"checked_at","required":true,"type":"timestamptz"}]}'
+)
+"""One row per commit that moved a repository to another Mojo version
+(a `mojo_version` row of mojo.migrations) that mojo_ci has asked GitHub
+about: what the repository's own workflows said of that commit (`ci.mojo`).
+`state` is `passed`, `failed`, `running` or `none`, or `gone` for a
+repository GitHub no longer answers for; `runs` counts the workflow runs on
+the commit, `passed` and `failed` those that ended so. GitHub drops a
+commit's runs after some months, so a row is the only record once it has."""
+
+
+def migration_ci_schema() raises -> Schema:
+    return Schema.parse(MIGRATION_CI_SCHEMA)
 
 
 def live_commits_schema() raises -> Schema:

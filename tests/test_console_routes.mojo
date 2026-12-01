@@ -9,6 +9,7 @@ from std.testing import TestSuite, assert_equal, assert_false, assert_true
 from flare.http import Request, Response, Router
 
 from checks import CheckRun
+from ci import CiRow, VersionCi
 from console_ai import html_text
 from console_badge import BADGE_CACHE, BRAND_COLOR, MISSING_CACHE, Badge, badge_svg, text_width, version_badge, version_text
 from console_cache import Cache, RepoData
@@ -16,10 +17,11 @@ from console_repo import chart_view, month_counts, month_span
 from issues import IssueRow
 from console_layout import SITE_URL
 from console_live import LiveData
+from console_migrations_body import _ci_table
 from console_pages import api_pages, site_pages
 from console_routes import console_router
 from measures import Measure
-from model import Library, Point
+from model import Library, Migration, Point
 from querymodel import QueryModel
 from search import url_encode
 from swap import Swap
@@ -432,6 +434,74 @@ def test_repo_json_over_time() raises:
     )
     var other = _body(_get(r, "/api/repos/acme/http"))
     assert_true('"over_time":{"lines_of_mojo":2000,"commits":{"total":4,"months":[]},"issues":null}' in other)
+
+
+def test_migration_ci() raises:
+    # What a repo's CI said of the commits that moved its Mojo version
+    # (mojo.migration_ci): a column of the repo page's Migrations table and
+    # "ci" in its JSON, only for a repo mojo_ci has an answer for.
+    # Shas as long as the page's short form of them (ten bytes) at least.
+    var c = _with_history()
+    var day_us = Int64(86_400_000_000)
+    var d = c.details["acme/tomlkit"].copy()
+    d.ms.append(Migration("acme/tomlkit", "aaa111aaa111", Int64(JAN_1 + 4) * day_us, "mojo_version", "1.2.0", "1.3.0"))
+    d.ms.append(Migration("acme/tomlkit", "bbb222bbb222", Int64(JAN_1 + 19) * day_us, "tooling", "magic", "pixi"))
+    d.ms.append(Migration("acme/tomlkit", "ccc333ccc333", Int64(JAN_1 + 60) * day_us, "mojo_version", "1.3.0", "1.4.0"))
+    d.ms.append(Migration("acme/tomlkit", "ddd444ddd444", Int64(JAN_1 + 68) * day_us, "mojo_version", "1.4.0", "1.5.0"))
+    d.ci.append(CiRow("acme/tomlkit", "aaa111aaa111", Int64(JAN_1 + 4) * day_us, "failed", 3, 2, 1, Int64(JAN_1 + 8) * day_us))
+    d.ci.append(CiRow("acme/tomlkit", "ccc333ccc333", Int64(JAN_1 + 60) * day_us, "none", 0, 0, 0, Int64(JAN_1 + 64) * day_us))
+    c.details["acme/tomlkit"] = d^
+    var other = RepoData()
+    other.ms.append(Migration("acme/http", "eee555eee555", Int64(JAN_1 + 4) * day_us, "mojo_version", "1.2.0", "1.3.0"))
+    c.details["acme/http"] = other^
+    var r = _router_of(c^)
+    var page = _body(_get(r, "/repos/acme/tomlkit"))
+    assert_true("<th>Commit</th><th>CI</th></tr>" in page)
+    assert_true(
+        "<a href='https://github.com/acme/tomlkit/commit/aaa111aaa111/checks' rel=noopener"
+        " title='2 passed and 1 failed of 3 workflow runs'>failed</a>" in page
+    )
+    assert_true("<td class=soft>no runs</td>" in page)
+    # The tooling change and the commit not asked about yet: a dash each.
+    assert_true("bbb222bbb2</a></td><td><span class=mute>&ndash;</span></td></tr>" in page)
+    assert_true("ddd444ddd4</a></td><td><span class=mute>&ndash;</span></td></tr>" in page)
+    var j = _body(_get(r, "/api/repos/acme/tomlkit"))
+    assert_true(
+        '"sha":"aaa111aaa111","kind":"mojo_version","from":"1.2.0","to":"1.3.0",'
+        '"ci":{"state":"failed","runs":3,"passed":2,"failed":1,"checked_at":"' in j
+    )
+    assert_true('"sha":"bbb222bbb222","kind":"tooling","from":"magic","to":"pixi","ci":null}' in j)
+    assert_true('"sha":"ccc333ccc333","kind":"mojo_version","from":"1.3.0","to":"1.4.0","ci":{"state":"none","runs":0,' in j)
+    # A repo with no answer keeps the table it had.
+    var plain = _body(_get(r, "/repos/acme/http"))
+    assert_true("<th>Commit</th></tr>" in plain)
+    assert_false("<th>CI</th>" in plain)
+    assert_true("eee555eee5</a></td></tr>" in plain)
+    assert_true('"to":"1.3.0","ci":null}' in _body(_get(r, "/api/repos/acme/http")))
+
+
+def test_ci_table() raises:
+    # The Migrations page's table of what CI said per version; nothing
+    # before mojo_ci has an answer.
+    assert_equal(_ci_table(List[VersionCi]()), "")
+    var names = List[String]()
+    for i in range(7):
+        names.append(String("acme/r", i))
+    var t = _ci_table([
+        VersionCi("1.3.0", 12, 6, 7, names^),
+        VersionCi("1.2.0", 4, 3, 0, List[String]()),
+    ])
+    assert_true("<h2>What their CI said" in t)
+    assert_true(
+        "<tr><td class=mono>1.3.0</td><td class=num>12</td><td class=num>13</td><td class=num>6</td>"
+        "<td class=num>7</td><td><a href='/repos/acme/r0'>acme/r0</a>, " in t
+    )
+    assert_true("<a href='/repos/acme/r4'>acme/r4</a> and 2 more</td></tr>" in t)
+    assert_false("acme/r5" in t)
+    assert_true(
+        "<tr><td class=mono>1.2.0</td><td class=num>4</td><td class=num>3</td><td class=num>3</td>"
+        "<td class=num>0</td><td><span class=mute>&ndash;</span></td></tr>" in t
+    )
 
 
 def test_ai_page() raises:
