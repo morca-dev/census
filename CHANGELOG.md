@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.31.0 - 2026-12-02
+
+- **Mojo 1.3.0.dev2026120205:** the census and every tin it uses move from 1.3.0.dev2026112605 to the nightly that destroys a `case .some(var x)` payload once. (#271)
+
 ## 1.30.0 - 2026-11-30
 
 - **Incidental Mojo left out of the rankings**: repos that entered only by a pushed commit and have under 50 lines of Mojo are left out of the Repos table, the Overview and `list_repos` unless asked for with `?incidental=1`. (#268)
