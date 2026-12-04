@@ -5,6 +5,7 @@ chart uses too."""
 
 from flare.http import html_escape
 from charts import grid_line
+from ci import VersionCi
 from model import VersionMonth
 from overview import bucket_color
 from search import sort_buckets, version_bucket
@@ -155,13 +156,66 @@ def _migrations_head() -> String:
     )
 
 
-def _migrations_body(rows: List[VersionMonth]) raises -> String:
-    """The Migrations page's HTML for `rows` (at least one), rendered once
-    per cache build."""
+comptime CI_VERSIONS_SHOWN = 20
+"""How many versions the CI table lists, newest first."""
+comptime CI_FAILED_SHOWN = 5
+"""How many of a version's repos with failed CI the table names."""
+
+
+def _ci_table(ci: List[VersionCi]) -> String:
+    """What the repos' own CI said of the commit that moved them to each
+    version (`ci.ci_by_version`), newest version first; nothing before
+    mojo_ci has an answer."""
+    if len(ci) == 0:
+        return String()
+    var h = String(
+        "<h2>What their CI said",
+        _help(
+            "h-ci", "what their CI said",
+            "Of the repos that moved to a version, the ones whose own GitHub Actions workflows"
+            " ran on the commit that moved them, and whether they passed. A repo counts once per"
+            " version, by its latest such commit. Runs GitHub starts by itself (code scanning's"
+            " default setup, Pages) are left out, and what a workflow does isn't looked at: a"
+            " pass or a failure is the repo's CI on that commit, which can have other causes"
+            " than the Mojo version. GitHub keeps a commit's runs for some months, so versions"
+            " from before mojo_ci started may be missing. Read daily by mojo_ci.",
+        ),
+        "</h2><div class=tbl><table><thead><tr><th>Version</th><th class=num>Repos moved</th>",
+        "<th class=num>Ran CI</th><th class=num>Passed</th><th class=num>Failed</th>",
+        "<th>Failed in</th></tr></thead><tbody>",
+    )
+    for i in range(min(len(ci), CI_VERSIONS_SHOWN)):
+        ref v = ci[i]
+        h.write(
+            "<tr><td class=mono>", html_escape(v.version), "</td><td class=num>", v.moved,
+            "</td><td class=num>", v.ran(), "</td><td class=num>", v.passed,
+            "</td><td class=num>", v.failed, "</td><td>",
+        )
+        if v.failed == 0:
+            h.write("<span class=mute>&ndash;</span>")
+        for k in range(min(len(v.failed_repos), CI_FAILED_SHOWN)):
+            ref repo = v.failed_repos[k]
+            h.write(
+                ", " if k > 0 else "", "<a href='/repos/", html_escape(repo), "'>",
+                html_escape(repo), "</a>",
+            )
+        if len(v.failed_repos) > CI_FAILED_SHOWN:
+            h.write(" and ", len(v.failed_repos) - CI_FAILED_SHOWN, " more")
+        h.write("</td></tr>")
+    h.write("</tbody></table></div>")
+    if len(ci) > CI_VERSIONS_SHOWN:
+        h.write("<p class=mute>The newest ", CI_VERSIONS_SHOWN, " of ", len(ci), " versions with CI results.</p>")
+    return h^
+
+
+def _migrations_body(rows: List[VersionMonth], ci: List[VersionCi]) raises -> String:
+    """The Migrations page's HTML for `rows` (at least one) and the CI
+    results per version, rendered once per cache build."""
     var h = String(
         _migrations_head(),
     )
     h.write(_versions_chart(rows))
+    h.write(_ci_table(ci))
     var late = List[VersionMonth]()
     var early = List[VersionMonth]()
     for ref r in rows:

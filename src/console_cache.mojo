@@ -40,6 +40,7 @@ from overview import (
     unversioned,
 )
 
+from ci import CiRow, ci_by_version, read_ci
 from console_migrations_body import _migrations_body
 from measures import Measure, latest_measures
 from issues import RepoIssues, add_issue_months, read_issue_rows, summarize
@@ -67,6 +68,8 @@ struct RepoData(Copyable, Movable):
     var pts: List[Point]
     """Its commits, oldest first."""
     var ms: List[Migration]
+    var ci: List[CiRow]
+    """What its CI said of the commits of `ms` (mojo.migration_ci)."""
     var rels: List[Release]
     var acts: List[MonthActivity]
     var issues: RepoIssues
@@ -77,6 +80,7 @@ struct RepoData(Copyable, Movable):
     def __init__(out self):
         self.pts = List[Point]()
         self.ms = List[Migration]()
+        self.ci = List[CiRow]()
         self.rels = List[Release]()
         self.acts = List[MonthActivity]()
         self.issues = RepoIssues()
@@ -370,6 +374,17 @@ struct Cache(Movable):
             if m.repo not in details:
                 details[m.repo] = RepoData()
             details[m.repo].ms.append(m.copy())
+        # mojo.migration_ci's rows under the same keys as the migrations.
+        var kept_ci = List[CiRow]()
+        for ref r in read_ci():
+            if _duplicate(r.repo, key_of, name_of):
+                continue
+            var rr = r.copy()
+            rr.repo = key_of.get(r.repo, r.repo)
+            if rr.repo in details:
+                details[rr.repo].ci.append(rr.copy())
+            kept_ci.append(rr^)
+        var version_ci = ci_by_version(kept_ms, kept_ci)
         for e in releases_all().items():
             var cur = name_of.get(e.key.lower(), e.key)
             if cur not in details:
@@ -399,7 +414,7 @@ struct Cache(Movable):
                 details[cur] = RepoData()
             details[cur].contributors = e.value.copy()
         self.loaded = activity_months()
-        self.migrations_body = _migrations_body(rows) if len(rows) > 0 else String()
+        self.migrations_body = _migrations_body(rows, version_ci) if len(rows) > 0 else String()
         self.version_rows = rows^
         self.details = details^
         self.commits30 = commits30.copy()

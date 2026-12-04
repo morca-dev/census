@@ -21,6 +21,7 @@ from console_list import _matches, meaning_hits
 from similar import Neighbor
 from issues import IssueRow
 from categories import CATEGORIES_VERSION
+from ci import CiRow, ci_at
 
 
 def _q(s: String) -> String:
@@ -343,6 +344,19 @@ def over_time_json(l: Library, data: RepoData) -> String:
     return out^
 
 
+def _ci_json(ci: List[CiRow], sha: String) -> String:
+    """A migration's `"ci"`: what the repo's own workflows said of its
+    commit (mojo.migration_ci), or null before mojo_ci has an answer."""
+    var found = ci_at(ci, sha)
+    if not found:
+        return String("null")
+    ref r = found.value()
+    return String(
+        '{"state":', _q(r.state), ',"runs":', r.runs, ',"passed":', r.passed,
+        ',"failed":', r.failed, ',"checked_at":', _q(micros_to_iso(r.checked_at)), "}",
+    )
+
+
 def repo_json(req: Request, c: Cache) raises -> Response:
     try:
         var repo = String(req.param("owner"), "/", req.param("name"))
@@ -361,7 +375,8 @@ def repo_json(req: Request, c: Cache) raises -> Response:
             first = False
             out.write(
                 '{"at":', _q(micros_to_iso(m.at)), ',"sha":', _q(m.sha), ',"kind":',
-                _q(m.kind), ',"from":', _q(m.from_value), ',"to":', _q(m.to_value), "}",
+                _q(m.kind), ',"from":', _q(m.from_value), ',"to":', _q(m.to_value),
+                ',"ci":', _ci_json(data.ci, m.sha), "}",
             )
         out += '],"commits":['
         first = True

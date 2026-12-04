@@ -3,6 +3,7 @@ lines of Mojo, commits and issues over time (as tabs, `?chart=`), dependencies, 
 contributors per month, releases and tags, issues and pull requests, migrations and latest commits."""
 
 from flare.http import Request, Response, html_escape, internal_error, not_found, redirect
+from ci import CiRow, ci_at
 from contributors import RepoContributors
 from days import day_text
 from deps import other_owners
@@ -202,6 +203,37 @@ comptime OVER_TIME_HELP = (
     " up over time by when they were opened, and beside them the ones closed or merged;"
     " from mojo.issues, once mojo_issues has read the repo."
 )
+
+
+comptime REPO_CI_HELP = (
+    "<b>CI</b>: what the repo's own GitHub Actions workflows said of the commit that moved it"
+    " to that Mojo version, linked to the commit's checks on GitHub. Runs GitHub starts by"
+    " itself (code scanning's default setup, Pages) are left out, and what a workflow does"
+    " isn't looked at. Read by mojo_ci while GitHub still lists the commit's runs."
+)
+
+
+def _ci_cell(ci: List[CiRow], kind: String, sha: String, gh: String) -> String:
+    """The CI cell of a migration's row: the state of its commit's row of
+    mojo.migration_ci, linked to the commit's checks; a dash for a commit
+    mojo_ci hasn't an answer for, and for a change that isn't of Mojo
+    version."""
+    var dash = String("<td><span class=mute>&ndash;</span></td>")
+    if kind != "mojo_version":
+        return dash^
+    var found = ci_at(ci, sha)
+    if not found:
+        return dash^
+    ref r = found.value()
+    if r.state == "none":
+        return String("<td class=soft>no runs</td>")
+    if r.state != "passed" and r.state != "failed" and r.state != "running":
+        return dash^
+    return String(
+        "<td><a href='", gh, "/commit/", html_escape(sha), "/checks' rel=noopener title='",
+        r.passed, " passed and ", r.failed, " failed of ", r.runs, " workflow runs'>",
+        r.state, "</a></td>",
+    )
 
 
 def _tab(repo: String, view: String, label: String, on: Bool) -> String:
@@ -636,20 +668,23 @@ def repo_page(req: Request, c: Cache) raises -> Response:
                     "; all of them are in <a href='/api/repos/", html_escape(repo), "'>the JSON</a>.</p>",
                 )
         h.write(_issues_section(data.issues, gh, True))
-        h.write("<h2>Migrations</h2>")
+        # The CI column only for a repo mojo_ci has an answer for.
+        var with_ci = len(data.ci) > 0
+        h.write("<h2>Migrations", _help("h-repo-ci", "the CI column", REPO_CI_HELP) if with_ci else "", "</h2>")
         if len(ms) == 0:
             h.write(_empty("No migrations recorded", "No change of Mojo version or tooling between the commits read so far."))
         else:
             h.write(
                 "<div class=tbl><table><thead><tr><th>Date</th><th>What</th><th>From</th><th>To</th>",
-                "<th>Commit</th></tr></thead><tbody>",
+                "<th>Commit</th>", "<th>CI</th>" if with_ci else "", "</tr></thead><tbody>",
             )
             for ref m in ms:
                 h.write(
                     "<tr><td>", day(m.at), "</td><td>", html_escape(m.kind), "</td><td class=mono>",
                     _or_dash(m.from_value), "</td><td class=mono>", _or_dash(m.to_value),
                     "</td><td><a class=mono href='", gh, "/commit/", html_escape(m.sha), "' rel=noopener>",
-                    html_escape(String(m.sha[byte=:10])), "</a></td></tr>",
+                    html_escape(String(m.sha[byte=:10])), "</a></td>",
+                    _ci_cell(data.ci, m.kind, m.sha, gh) if with_ci else String(), "</tr>",
                 )
             h.write("</tbody></table></div>")
         h.write("<h2>Commits</h2>")
