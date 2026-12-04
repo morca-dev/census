@@ -3,6 +3,11 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.31.1 - 2026-12-04
+
+- **No more daily "fill of gharchive stalled" alert.** morca-mojo 0.50.1
+  only raises it when the fill's work has waited past the stall limit. (#273)
+
 ## 1.31.0 - 2026-12-02
 
 - **Mojo 1.3.0.dev2026120205:** the census and every tin it uses move from 1.3.0.dev2026112605 to the nightly that destroys a `case .some(var x)` payload once. (#271)
