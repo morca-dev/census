@@ -1,5 +1,6 @@
-"""HTTP: GH Archive files, GitHub's REST API and raw files, and whether a
-package is on anaconda.org (`head_status`).
+"""HTTP: GH Archive files, GitHub's REST API and raw files, whether a
+package is on anaconda.org (`head_status`), and the Claude API
+(`claude_messages`).
 
 Uses flare's blocking `HttpClient`, with a read timeout as well as the
 connect timeout: without one a stalled connection blocks a read forever
@@ -631,6 +632,35 @@ def github_graphql(body: String) raises -> Reply:
         _header_int(resp, "retry-after"),
         _header_int(resp, "x-ratelimit-reset"),
     )
+
+
+comptime CLAUDE_API = "https://api.anthropic.com"
+comptime CLAUDE_API_VERSION = "2026-10-21"
+comptime CLAUDE_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+"""The beta a request's `fallbacks` needs (`claude.request_body` sends
+`"fallbacks": "default"`)."""
+
+
+def claude_messages(body: String, timeout_ms: Int = 600_000) raises -> Reply:
+    """POST `body` to the Claude API's Messages endpoint with
+    `ANTHROPIC_API_KEY` (morca gives runs the secret; raises without it),
+    and any status back as a `Reply`. `CLAUDE_API_URL` replaces the host,
+    for a test's local server. The reply is read whole, not streamed, so
+    `timeout_ms` bounds each read: a draft's answer takes a minute or two
+    to start."""
+    var key = getenv("ANTHROPIC_API_KEY")
+    if not key:
+        raise Error("ANTHROPIC_API_KEY is not set")
+    var c = _client(30_000, timeout_ms)
+    var url = String(getenv("CLAUDE_API_URL", CLAUDE_API).rstrip("/"), "/v1/messages")
+    var req = Request(method="POST", url=url, body=List[UInt8](body.as_bytes()))
+    req.headers.set("User-Agent", USER_AGENT)
+    req.headers.set("Content-Type", "application/json")
+    req.headers.set("x-api-key", key)
+    req.headers.set("anthropic-version", CLAUDE_API_VERSION)
+    req.headers.set("anthropic-beta", CLAUDE_FALLBACK_BETA)
+    var resp = c.send(req)
+    return Reply(resp.status, resp.text(), -1, _header_int(resp, "retry-after"), -1)
 
 
 def raw_file(repo: String, branch: String, file: String) raises -> String:

@@ -244,6 +244,24 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   key (morca.toml) with mojo_history, mojo_retool and mojo_versions, so the
   writers of these tables take turns. `src/refresh.mojo` has the selection;
   `tests/test_refresh.mojo` tests it.
+- **`pipelines/weekly_digest.mojo`**: weekly partitions (morca `Weekly`,
+  ISO weeks from 2026-W46), the first milestone of This Week in Mojo: the
+  modular repo section, drafted into Markdown for review, with nothing
+  published or sent. `modular_week` reads the week's first-parent commits
+  of modular/modular from a clone without file contents
+  (`src/modularweek.mojo`) and writes them to `digest.modular` as facts: each
+  commit under `Mojo/` or `max/` with its product and area (from the paths it
+  changed, `src/weekdigest.mojo`), each entry the Mojo and MAX nightly
+  changelogs gained over the week, each nightly (its lockfile-pin commit) and
+  each release tag. `draft_issue` sends a week's facts to Claude Sonnet 5.5
+  (`src/draft.mojo`), which answers with JSON bullets that each cite the ids
+  of the facts they rest on; a bullet citing none is dropped, and the links
+  are made from the ids. The prompt, the answer and the Markdown go to
+  `digest.drafts`, and the Markdown to `weekly/<week>.md` when
+  `WEEKLY_DRAFTS_DIR` is set. Scheduled for Mondays at 07:00 Pacific, but
+  `enabled = false` in morca.toml, so for now it runs by hand ("This Week in
+  Mojo" below). `tests/test_weekdigest.mojo` and `tests/test_draft.mojo` test
+  it without git or the network.
 - **`bin/console.mojo`**: an overview (`/`: repos, commits and lines of
   Mojo with their change over 30 days, repos per Mojo version family,
   monthly curves from `mojo.commits`, adoption of the newest version,
@@ -359,6 +377,24 @@ mojo_stats takes today's date: its partitions start on 2026-11-01, and a
 date before that is refused. Without a token mojo_repos checks 25 candidates
 a run (1000 with `GITHUB_TOKEN`). The whole sequence takes about 40 seconds
 once the download is under way.
+
+### This Week in Mojo
+
+weekly_digest drafts the modular repo section of the newsletter for one or
+more weeks. It needs a Claude API key; the clone of modular/modular (about
+100 MB without file contents) is kept in `WEEKLY_WORKDIR` and only fetched
+into on later runs:
+
+```sh
+export MORCA_WAREHOUSE=$PWD/build/warehouse ANTHROPIC_API_KEY=...
+WEEKLY_DRAFTS_DIR=weekly pixi run ./build/weekly_digest run --partitions 2026-W46..2026-W49
+```
+
+A week that hasn't ended is refused. Each week's draft is a request of about
+10,000 to 18,000 tokens in, a few cents. Without the key, `modular_week`
+still writes `digest.modular` and the run fails at `draft_issue`;
+`weekly_digest resume <run>` drafts once the key is set, without reading
+git again.
 
 ### Timeouts and retries
 
