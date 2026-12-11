@@ -17,8 +17,14 @@ from history import cut_subject
 comptime MOJO = "mojo"
 comptime MAX = "max"
 
+comptime WAS = "\n[was]\n"
+"""Separates a changed entry's gained lines, in its fact's body, from the
+lines it lost (`changelog_diff`); `draft` sends them apart."""
+
 comptime BODY_MAX = 1500
 """Bytes of a changelog entry kept in a fact (cut on a codepoint boundary)."""
+comptime CONTEXT = 4
+"""Unchanged words shown on each side of a changed entry's runs."""
 
 comptime REPO_URL = "https://github.com/modular/modular"
 comptime MOJO_CHANGELOG = "Mojo/docs/site/nightly-changelog.md"
@@ -148,7 +154,8 @@ struct Fact(Copyable, Movable):
     """A commit's subject, a changelog entry's first line, a version or a
     tag."""
     var body: String
-    """A changelog entry's text (what it gained, for a changed one), a
+    """A changelog entry's text (for a changed one, its first line and what
+    it gained, then `WAS` and what it lost), a
     commit's busiest directories, a nightly's MAX version."""
     var change: String
     """`added` or `changed` for a changelog entry, else empty."""
@@ -349,25 +356,103 @@ def changelog_entries(text: String) -> List[Entry]:
     return out^
 
 
-def _shared(a: Entry, b: Entry) -> Int:
-    """How many of `a`'s non-blank lines `b` has too."""
-    var n = 0
-    for ref x in a.lines:
-        if x.strip().byte_length() == 0:
+def _words(e: Entry) -> List[String]:
+    """The entry's words, in order, whatever its line breaks."""
+    var out = List[String]()
+    for ref line in e.lines:
+        for w in line.split():
+            out.append(String(w))
+    return out^
+
+
+def _flat(e: Entry) -> String:
+    """The entry's words, one space apart: equal for two entries that only
+    wrap their lines differently."""
+    var out = String()
+    for ref w in _words(e):
+        if out.byte_length() > 0:
+            out += " "
+        out += w
+    return out^
+
+
+@fieldwise_init
+struct WordDiff(Movable):
+    """Which words of an old and a new entry their longest common
+    subsequence keeps."""
+
+    var common: Int
+    var kept_old: List[Bool]
+    var kept_new: List[Bool]
+
+
+def word_diff(old: List[String], new: List[String]) -> WordDiff:
+    """The longest common subsequence of two lists of words."""
+    var n = len(old)
+    var m = len(new)
+    var w = m + 1
+    var dp = List[Int32](length=(n + 1) * w, fill=0)
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            if old[i] == new[j]:
+                dp[i * w + j] = dp[(i + 1) * w + j + 1] + 1
+            else:
+                dp[i * w + j] = max(dp[(i + 1) * w + j], dp[i * w + j + 1])
+    var kept_old = List[Bool](length=n, fill=False)
+    var kept_new = List[Bool](length=m, fill=False)
+    var i = 0
+    var j = 0
+    while i < n and j < m:
+        if old[i] == new[j]:
+            kept_old[i] = True
+            kept_new[j] = True
+            i += 1
+            j += 1
+        elif dp[(i + 1) * w + j] >= dp[i * w + j + 1]:
+            i += 1
+        else:
+            j += 1
+    return WordDiff(Int(dp[0]), kept_old^, kept_new^)
+
+
+def changed_runs(words: List[String], kept: List[Bool]) -> String:
+    """The words not kept, one line per run with up to `CONTEXT` kept words
+    on each side and `…` where the entry goes on; runs fewer than twice
+    that apart share a line."""
+    var out = String()
+    var n = len(words)
+    var i = 0
+    while i < n:
+        if kept[i]:
+            i += 1
             continue
-        for ref y in b.lines:
-            if x == y:
-                n += 1
+        var end = i + 1
+        var j = end
+        while j < n:
+            if not kept[j]:
+                j += 1
+                end = j
+                continue
+            var gap = 0
+            while j + gap < n and kept[j + gap]:
+                gap += 1
+            if j + gap >= n or gap > 2 * CONTEXT:
                 break
-    return n
-
-
-def _solid(e: Entry) -> Int:
-    var n = 0
-    for ref x in e.lines:
-        if x.strip().byte_length() > 0:
-            n += 1
-    return n
+            j += gap
+        var start = max(0, i - CONTEXT)
+        var stop = min(n, end + CONTEXT)
+        var line = String("… " if start > 0 else "")
+        for k in range(start, stop):
+            if k > start:
+                line += " "
+            line += words[k]
+        if stop < n:
+            line += " …"
+        if out.byte_length() > 0:
+            out += "\n"
+        out += line
+        i = end
+    return out^
 
 
 def changelog_diff(
@@ -375,44 +460,53 @@ def changelog_diff(
 ) -> List[Fact]:
     """What the changelog `new` (the file at the week's last commit, `sha`)
     says that `old` (at the last commit before the week) didn't, as facts
-    in the file's order: an entry `old` lacks is `added`; one that shares
-    its first line, or half its lines, with an entry of `old` in the same
-    section is `changed`, and its body is the lines it gained under its
-    first line. An entry only reworded within its lines counts as changed
-    too, so the draft is told to weigh those. Entries `old` had and `new`
-    lacks (dropped, or moved to a release's page when the nightly
-    changelog is reset) are not facts."""
+    in the file's order. An entry whose words are an old entry's, however
+    its lines are wrapped, is no fact. One that shares its first line, or
+    half that entry's words, with an entry of `old` in the same section is
+    `changed`: its body is its first line, then the runs of words it gained
+    (`changed_runs`), then `WAS` and the runs of words it lost, so the
+    draft can tell a corrected detail from news. Any other entry is
+    `added`, with its whole text. Entries `old` had and `new` lacks
+    (dropped, or moved to a release's page when the nightly changelog is
+    reset) are not facts."""
     var before = changelog_entries(old)
     var after = changelog_entries(new)
     var known = Dict[String, Bool]()
+    var old_words = List[List[String]]()
     for ref e in before:
-        known[e.text()] = True
+        known[_flat(e)] = True
+        old_words.append(_words(e))
     var out = List[Fact]()
     var url = String(MOJO_CHANGELOG_URL) if product == MOJO else String(MAX_CHANGELOG_URL)
     var n = 0
     for ref e in after:
-        if e.text() in known:
+        if _flat(e) in known:
             continue
         n += 1
         var change = String("added")
         var body = e.text()
-        var solid = _solid(e)
-        for ref o in before:
-            if o.section != e.section:
+        var words = _words(e)
+        var best = -1
+        var best_common = 0
+        for k in range(len(before)):
+            if before[k].section != e.section:
                 continue
-            var shared = _shared(e, o)
-            if o.lines[0] == e.lines[0] or (solid >= 2 and shared * 2 >= solid):
-                change = String("changed")
-                body = e.lines[0].copy()
-                for i in range(1, len(e.lines)):
-                    var have = False
-                    for ref y in o.lines:
-                        if e.lines[i] == y:
-                            have = True
-                            break
-                    if not have and e.lines[i].strip().byte_length() > 0:
-                        body += String("\n", e.lines[i])
-                break
+            var common = word_diff(old_words[k], words).common
+            var same_first = before[k].lines[0] == e.lines[0]
+            if (same_first or common * 2 >= len(old_words[k])) and (
+                best < 0 or common > best_common
+            ):
+                best = k
+                best_common = common
+        if best >= 0:
+            var d = word_diff(old_words[best], words)
+            change = String("changed")
+            body = String(
+                e.lines[0], "\n", _cut(changed_runs(words, d.kept_new), BODY_MAX // 2)
+            )
+            var lost = changed_runs(old_words[best], d.kept_old)
+            if lost.byte_length() > 0:
+                body += String(WAS, _cut(lost, BODY_MAX // 2))
         out.append(Fact(
             String(product, "-cl:", n), "changelog", product, e.section, 0, sha,
             _cut(String(e.lines[0][byte=2:].strip()), 200), _cut(body, BODY_MAX),

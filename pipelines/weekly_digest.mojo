@@ -21,13 +21,14 @@ and docs; for MAX kernels, models, python, engine and docs); a lockfile
 pin is the nightly it names; the rest (the compiler's shared libraries,
 Bazel, CI) is left out. The Mojo and MAX nightly changelogs are compared
 between the last commit before the week and the week's last one, and each
-entry that is new or grew is a fact. A week's rows replace the ones an
+entry that is new or changed is a fact (a changed one as the words it
+gained and lost; one only wrapped differently is none). A week's rows replace the ones an
 earlier run of that week wrote.
 
 `draft_issue` runs once per run, over its weeks. For each it sends the
 week's facts, with their ids, to the Claude API (`draft`), which answers
-with an intro and bullets for Mojo and for MAX as JSON, every bullet
-naming the fact ids it rests on. A bullet that names no fact of the week
+with an intro and bullets for Mojo and for MAX as JSON, breaking changes
+first and renames grouped, every bullet naming the fact ids it rests on. A bullet that names no fact of the week
 is dropped, and the links in the Markdown are made from the ids. The
 prompt, the model's answer and the Markdown are appended to
 `digest.drafts`, so a week drafted again keeps its earlier drafts. A week

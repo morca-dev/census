@@ -1,5 +1,13 @@
 # Drafts vs. nightly changelogs, 2026-W46 to 2026-W49
 
+> **Revised drafts.** The comparison below is of the first drafts, in commit
+> `d80ff79`. The drafts in this directory were then regenerated with the
+> prompt and diff changes in "Suggested changes": breaking changes first,
+> renames grouped into one bullet, "and more"/"among others" marking partial
+> lists, a shared fixes bullet, and changed changelog entries sent as
+> `first_line`/`gained`/`lost` runs of words. See "After the revision" at
+> the end.
+
 Each draft's Mojo and MAX bullets were compared with the lines that
 `Mojo/docs/site/nightly-changelog.md` and `max/docs/site/nightly-changelog.md`
 gained over the same week in modular/modular. The weeks use the commit ranges
@@ -198,3 +206,34 @@ Token use was higher than the README's estimate of 10,000 to 18,000 tokens in:
    built-in architecture", rather than generalizing it.
 7. **Token estimate.** Update the token range in the README: busy weeks
    such as W47 send over 35,000 tokens.
+
+## After the revision
+
+Same weeks, same facts. Each week used one request: W46 25,135 tokens in,
+W47 36,409, W48 19,953 and W49 26,039, $0.28 in all.
+
+**Now covered** (missed before): W46's SIMD list-literal compile error, and
+fixes grouped into one bullet. W47's stabilization list (`Span`, `Hashable`,
+`Hasher`), `mojo precompile --namespace`, `bfloat16` on CPU, MEF
+verification and the in-house GGUF parser. W48's read-only `ref`
+convention and DGX Spark speedup. W49's `PascalCase` type parameters,
+`HasherBuilder`, `UTF8Error` and the deprecated-alias renames, grouped.
+
+**Fixed:** W49 now says that Gemma 3 text still serves from the built-in
+`Gemma3ForCausalLM_ModuleV3` in some cases. The W46 `PipelineArgs` bullet
+now names the benchmark and cascade CLIs.
+
+**Still wrong or weak:**
+- W46: the Layout fact now carries only the real change (`layout.tile_layout`
+  → `layout.layout`), and the bullet's second sentence says so. But its first
+  sentence still repeats the long-standing removal. An editor should cut that
+  sentence.
+- W47: "`Ordering` is an example of a type that only gets the new spellings"
+  is unclear. The changelog gives both `Ordering` and `FastMathFlag`
+  `snake_case` members with deprecated aliases.
+- W48 calls the `Level`/`TestResult` renames code that "needs updating".
+  The uppercase names remain as deprecated aliases, so only `case` patterns
+  and printed names change.
+- The two weeks' snake_case bullets (W47, W48) overlap with W49's grouped
+  rename bullet. That is right for weekly issues, but an editor combining
+  weeks should merge them.

@@ -255,7 +255,10 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   changelogs gained over the week, each nightly (its lockfile-pin commit) and
   each release tag. `draft_issue` sends a week's facts to Claude Sonnet 5.5
   (`src/draft.mojo`), which answers with JSON bullets that each cite the ids
-  of the facts they rest on; a bullet citing none is dropped, and the links
+  of the facts they rest on: breaking changes first, renames and other
+  related changes grouped into one bullet that says when its list is
+  partial, and an entry that changed shown as the words it gained and lost,
+  so only the difference reads as news. A bullet citing none is dropped, and the links
   are made from the ids. The prompt, the answer and the Markdown go to
   `digest.drafts`, and the Markdown to `weekly/<week>.md` when
   `WEEKLY_DRAFTS_DIR` is set. Scheduled for Mondays at 07:00 Pacific, but
@@ -394,7 +397,7 @@ In a Claude Code cloud session, where `ANTHROPIC_API_KEY` doesn't reach
 commands, set the key as `CENSUS_ANTHROPIC_API_KEY` instead.
 
 A week that hasn't ended is refused. Each week's draft is a request of about
-10,000 to 18,000 tokens in, a few cents. Without the key, `modular_week`
+20,000 to 36,000 tokens in (2026-W46..W49), five to ten cents. Without the key, `modular_week`
 still writes `digest.modular` and the run fails at `draft_issue`;
 `weekly_digest resume <run>` drafts once the key is set, without reading
 git again.

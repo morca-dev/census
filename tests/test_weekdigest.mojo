@@ -190,7 +190,8 @@ def test_changelog_entries() raises:
 def test_changelog_diff() raises:
     var fs = changelog_diff(MOJO, "feedface", OLD, NEW)
     assert_equal(len(fs), 3)
-    # Reworded: half its lines are an old entry's, so it is a change.
+    # Reworded: it keeps half the old entry's words, so it is a change, told
+    # as the runs of words it gained and lost.
     assert_equal(fs[0].id, "mojo-cl:1")
     assert_equal(fs[0].kind, "changelog")
     assert_equal(fs[0].change, "changed")
@@ -198,19 +199,51 @@ def test_changelog_diff() raises:
     assert_equal(fs[0].title, "`try` blocks now support typed `except` clauses:")
     assert_equal(
         fs[0].body,
-        "- `try` blocks now support typed `except` clauses:\n  except IOError as error:",
+        "- `try` blocks now support typed `except` clauses:\n"
+        "- `try` blocks now support typed `except` clauses: ```mojo …\n"
+        "… a heading except IOError as error: ```\n[was]\n"
+        "- Experimental typed `except` clauses: ```mojo …\n"
+        "… a heading except IOError __as error: ```",
     )
     assert_equal(fs[0].sha, "feedface")
     assert_equal(fs[0].url, "https://mojolang.org/releases/nightly/")
     # New.
     assert_equal(fs[1].change, "added")
     assert_equal(fs[1].body, "- `Dict` has a new `keep_if()` method.")
-    # Grew: its first line, then only the lines it gained.
+    # Grew: its first line, then only the words it gained.
     assert_equal(fs[2].change, "changed")
     assert_equal(
         fs[2].body,
-        "- These types use `snake_case` members:\n  - `Bool`: `max` and `min`.",
+        "- These types use `snake_case` members:\n"
+        "… members: - `Mode`: `benchmark`. - `Bool`: `max` and `min`.",
     )
+    # Lines wrapped differently, same words: not a fact.
+    var wrapped = changelog_diff(
+        MOJO, "s", "## A\n\n- One two\n  three four.\n", "## A\n\n- One two three\n  four.\n"
+    )
+    assert_equal(len(wrapped), 0)
+    # Rewrapped with one module renamed: only that change, not the paragraph.
+    var renamed = changelog_diff(
+        MAX, "s",
+        "## K\n\n- The legacy types are removed. Use the typed layouts in\n  `layout.tile_layout` for layout values.\n",
+        "## K\n\n- The legacy types are removed. Use the typed\n  layouts in `layout.layout` for layout values.\n",
+    )
+    assert_equal(len(renamed), 1)
+    assert_equal(renamed[0].change, "changed")
+    assert_equal(
+        renamed[0].body,
+        "- The legacy types are removed. Use the typed\n"
+        "… the typed layouts in `layout.layout` for layout values.\n[was]\n"
+        "… the typed layouts in `layout.tile_layout` for layout values.",
+    )
+    # Grown to more than twice its size, it is still the same entry.
+    var grown = changelog_diff(
+        MOJO, "s",
+        "## L\n\n- Members are `snake_case`:\n  - `A`: `x`.\n",
+        "## L\n\n- Members are `snake_case`:\n  - `A`: `x`.\n  - `B`: `y`.\n  - `C`: `z`.\n  - `D`: `w`.\n",
+    )
+    assert_equal(len(grown), 1)
+    assert_equal(grown[0].change, "changed")
     # Nothing new, and a file that didn't exist before.
     assert_equal(len(changelog_diff(MOJO, "s", NEW, NEW)), 0)
     var first = changelog_diff(MAX, "s", "", OLD)

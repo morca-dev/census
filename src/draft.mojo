@@ -1,9 +1,12 @@
 """Drafts an issue of This Week in Mojo from a week's facts with Claude.
 
 The model only rewrites what the pipeline gathered: `bundle` is the week's
-facts as JSON, each with its id; `SYSTEM` asks for an intro and up to
-`MOJO_BULLETS` and `MAX_BULLETS` bullets, each naming the fact ids it
-rests on, as JSON that `SCHEMA` constrains (the API's structured outputs);
+facts as JSON, each with its id, and a changelog entry that changed as
+its first line, the words it gained and the words it lost, apart; `SYSTEM` asks for an
+intro and up to `MOJO_BULLETS` and `MAX_BULLETS` bullets, breaking changes
+first, renames and other related changes grouped into one bullet that says
+when its list is partial, each naming the fact ids it rests on, as JSON
+that `SCHEMA` constrains (the API's structured outputs);
 `parse_draft` reads the answer and drops a bullet that cites no fact of the
 week; `render` writes the Markdown an editor reviews, with each bullet's
 links made from its facts, and the nightlies and releases listed from the
@@ -16,7 +19,7 @@ from fetch import claude_messages
 from jscan import Range, each, field, text
 from lake import json_quote
 from retry import backoff_ms, log_retry, nap_ms, retryable_status
-from weekdigest import MAX, MOJO, Fact
+from weekdigest import MAX, MOJO, WAS, Fact
 
 
 comptime MODEL = "claude-sonnet-5-5"
@@ -41,9 +44,17 @@ comptime SYSTEM = (
     "The user message is one week's facts as JSON. Every fact has an `id`."
     " There are three kinds:\n"
     "- `changelog`: entries the nightly changelog gained this week. Modular"
-    " wrote them for users, so they are your best material. An entry marked"
-    ' `"change": "changed"` already existed: its `text` is its first line and'
-    " the lines it gained, and it is news only if those lines are.\n"
+    " wrote them for users, so they are your best material. An entry with"
+    ' `"change": "added"` is new, its whole `text` news. An entry with'
+    ' `"change": "changed"` was already in the changelog before the week, so'
+    " readers have seen what it says. It has no `text`: `first_line` is only"
+    " there to tell you which entry it is, `gained` is the runs of words it"
+    " gained and `lost` the runs it lost, each run with a few unchanged words"
+    " around it and `…` where the entry goes on. The news is the difference"
+    " between `lost` and `gained` and nothing else: a bullet about a changed"
+    " entry says what is different now (a new name, a corrected detail, an"
+    " added case), never what `first_line` says. When the difference is only"
+    " rewording, the entry is not news.\n"
     "- `commits`: the week's commits by area, subject lines only. Use them to"
     " judge what mattered and to notice user-visible work the changelog"
     ' doesn\'t cover yet. `"notes": true` means the commit edited the'
@@ -56,24 +67,47 @@ comptime SYSTEM = (
     "- `intro`: one sentence on what kind of week it was for someone who"
     " writes Mojo.\n"
     "- `mojo`: at most 6 bullets about the language, standard library,"
-    " tooling and GPU support, most important first.\n"
+    " tooling and GPU support.\n"
     "- `max`: at most 4 bullets about MAX, chosen for a Mojo developer who"
     " may also use MAX: the Mojo kernels, the Python API, models and serving"
     " features a user would notice.\n"
     "\n"
-    "Each bullet is one or two plain-English sentences that say what changed"
-    " and who it affects: what a reader can do now, or what code they need to"
-    " change. Prefer one concrete example (a name, a spelling) to a list of"
-    " everything. Put code names in backticks. Fewer bullets is right for a"
-    " quiet week, and an empty list is right when nothing in a product would"
-    " matter to a reader.\n"
+    "Order each list by what a reader must act on. First the breaking"
+    " changes: code that compiled before and no longer does, or that now"
+    " behaves differently. Then additions and other changes. A bullet may"
+    " cover several related changes, and it need not list them all: give"
+    " one or two concrete examples and end with \"and more\" or \"among"
+    " others\" when it leaves some out, so the reader knows the list is"
+    " partial. In particular:\n"
+    "- Group renames (members, parameters, functions or aliases given a new"
+    " spelling, with or without a deprecated alias) into one bullet that says"
+    " what kind of renaming happened and gives an example or two, rather than"
+    " a bullet per renamed type.\n"
+    "- Treat a list of APIs declared stable as one change.\n"
+    "- When breaking changes remain that have no bullet of their own, the"
+    " last breaking bullet can name them briefly (\"Also breaking: ...\")."
+    " Prefer that to leaving a breaking change out.\n"
+    "- Bug fixes a user may have hit (wrong results, crashes, silent"
+    " misbehavior) can share one bullet per product, after the others,"
+    " naming the most notable and saying there are more when there are.\n"
+    "\n"
+    "Each bullet is one or two plain-English sentences, or three for a"
+    " grouped one, that say what changed and who it affects: what a reader"
+    " can do now, or what code they need to change. Prefer one concrete"
+    " example (a name, a spelling) to a list of everything. Put code names in"
+    " backticks. Fewer bullets is right for a quiet week, and an empty list"
+    " is right when nothing in a product would matter to a reader.\n"
     "\n"
     "Each bullet's `facts` lists the ids it rests on, one to four of them,"
     " copied exactly from the input: the changelog entry, and the commit that"
-    " made the change when you can tell which it is. Say nothing that the"
-    " cited facts don't support, and don't add version numbers, dates, names"
-    " or counts that aren't in them. Don't write links or raw ids in the"
-    " text; links are added from `facts`.\n"
+    " made the change when you can tell which it is. Cite a fact for each"
+    " change the bullet names, the most important first when there are more"
+    " than four. Say nothing that the cited facts don't support, and don't"
+    " add version numbers, dates, names or counts that aren't in them. Keep"
+    " the scope a fact states: when an entry is about one command, model,"
+    " platform or backend, or says what still works as before, say so rather"
+    " than making the change sound general. Don't write links or raw ids in"
+    " the text; links are added from `facts`.\n"
     "\n"
     "Keep the tone of release notes written by a careful engineer: no hype"
     " words (exciting, powerful, massive, game-changing and the like), no"
@@ -132,8 +166,32 @@ def _product_json(facts: List[Fact], product: String) -> String:
         n += 1
         out += String(
             '\n{"id":', json_quote(f.id), ',"section":', json_quote(f.area),
-            ',"change":', json_quote(f.change), ',"text":', json_quote(f.body), "}",
+            ',"change":', json_quote(f.change),
         )
+        if f.change != "changed":
+            out += String(',"text":', json_quote(f.body), "}")
+            continue
+        # The body is the first line, the runs gained, then `WAS` and the
+        # runs lost (`weekdigest.changelog_diff`).
+        var gained = f.body.copy()
+        var lost = String()
+        var at = f.body.find(WAS).or_else(-1)
+        if at >= 0:
+            lost = String(f.body[byte = at + WAS.byte_length() :])
+            gained = String(f.body[byte=:at])
+        var head = gained^
+        var first = head.copy()
+        gained = String()
+        var nl = head.find("\n").or_else(-1)
+        if nl >= 0:
+            first = String(head[byte=:nl])
+            gained = String(head[byte = nl + 1 :])
+        out += String(
+            ',"first_line":', json_quote(first), ',"gained":', json_quote(gained),
+        )
+        if lost.byte_length() > 0:
+            out += String(',"lost":', json_quote(lost))
+        out += "}"
     out += '],\n"commits":{'
     var areas = List[String]()
     for ref f in facts:

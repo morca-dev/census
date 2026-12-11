@@ -31,8 +31,9 @@ def _facts() -> List[Fact]:
         Fact("mojo-cl:1", "changelog", MOJO, "Library changes", 0, "feedface00",
              "`Dict` has a new `keep_if()` method.", "- `Dict` has a new \"keep_if()\" method.", "added",
              0, False, "https://mojolang.org/releases/nightly/"),
-        Fact("mojo-cl:2", "changelog", MOJO, "Fixed", 0, "feedface00", "Fixed a crash.", "- Fixed a crash.",
-             "added", 0, False, "https://mojolang.org/releases/nightly/"),
+        Fact("mojo-cl:2", "changelog", MOJO, "Fixed", 0, "feedface00", "Fixed a crash.",
+             "- Fixed a crash.\n  in `run`.\n[was]\n  in `build`.",
+             "changed", 0, False, "https://mojolang.org/releases/nightly/"),
         Fact("c:1111111111", "commit", MOJO, "stdlib", 3, "1111111111aaaa", "[stdlib] Add Dict.keep_if",
              "Mojo/stdlib/std/collections (2)", "", 2, True,
              "https://github.com/modular/modular/commit/1111111111aaaa"),
@@ -59,6 +60,13 @@ def test_bundle_is_json_with_every_fact() raises:
     assert_equal(text(b, field(b, notes[0], "section")), "Library changes")
     # Quotes in an entry survive the JSON.
     assert_equal(text(b, field(b, notes[0], "text")), "- `Dict` has a new \"keep_if()\" method.")
+    assert_false(field(b, notes[0], "lost").found())
+    # A changed entry: its first line, and what it gained and lost, apart.
+    assert_equal(text(b, field(b, notes[1], "change")), "changed")
+    assert_false(field(b, notes[1], "text").found())
+    assert_equal(text(b, field(b, notes[1], "first_line")), "- Fixed a crash.")
+    assert_equal(text(b, field(b, notes[1], "gained")), "  in `run`.")
+    assert_equal(text(b, field(b, notes[1], "lost")), "  in `build`.")
     var commits = field(b, mojo, "commits")
     var stdlib = each(b, field(b, commits, "stdlib"))
     assert_equal(len(stdlib), 1)
