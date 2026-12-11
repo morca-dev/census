@@ -643,14 +643,17 @@ comptime CLAUDE_FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 def claude_messages(body: String, timeout_ms: Int = 600_000) raises -> Reply:
     """POST `body` to the Claude API's Messages endpoint with
-    `ANTHROPIC_API_KEY` (morca gives runs the secret; raises without it),
-    and any status back as a `Reply`. `CLAUDE_API_URL` replaces the host,
+    `ANTHROPIC_API_KEY` (morca gives runs the secret), else
+    `CENSUS_ANTHROPIC_API_KEY` (cloud sessions don't pass the first name to
+    commands), raising without either, and any status back as a `Reply`. `CLAUDE_API_URL` replaces the host,
     for a test's local server. The reply is read whole, not streamed, so
     `timeout_ms` bounds each read: a draft's answer takes a minute or two
     to start."""
     var key = getenv("ANTHROPIC_API_KEY")
     if not key:
-        raise Error("ANTHROPIC_API_KEY is not set")
+        key = getenv("CENSUS_ANTHROPIC_API_KEY")
+    if not key:
+        raise Error("ANTHROPIC_API_KEY (or CENSUS_ANTHROPIC_API_KEY) is not set")
     var c = _client(30_000, timeout_ms)
     var url = String(getenv("CLAUDE_API_URL", CLAUDE_API).rstrip("/"), "/v1/messages")
     var req = Request(method="POST", url=url, body=List[UInt8](body.as_bytes()))

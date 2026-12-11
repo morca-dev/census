@@ -390,6 +390,9 @@ export MORCA_WAREHOUSE=$PWD/build/warehouse ANTHROPIC_API_KEY=...
 WEEKLY_DRAFTS_DIR=weekly pixi run ./build/weekly_digest run --partitions 2026-W46..2026-W49
 ```
 
+In a Claude Code cloud session, where `ANTHROPIC_API_KEY` doesn't reach
+commands, set the key as `CENSUS_ANTHROPIC_API_KEY` instead.
+
 A week that hasn't ended is refused. Each week's draft is a request of about
 10,000 to 18,000 tokens in, a few cents. Without the key, `modular_week`
 still writes `digest.modular` and the run fails at `draft_issue`;
