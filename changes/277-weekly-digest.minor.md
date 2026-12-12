@@ -1,1 +1,0 @@
-- **This Week in Mojo, milestone 1:** a new weekly_digest pipeline drafts the modular repo section of the newsletter from modular/modular's commits and nightly changelogs, with Claude Sonnet 5.5, into `digest.modular`, `digest.drafts` and `weekly/<week>.md`; it is off in morca.toml and runs only by hand. (#277)
