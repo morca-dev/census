@@ -23,7 +23,7 @@ Kinds of `EcoFact`:
   version, `value` how many moved.
 """
 
-from model import Library, libraries, migrations, releases_all
+from model import libraries, migrations, releases_all
 from overview import Builder
 from incidental import is_incidental
 from lake import try_load
