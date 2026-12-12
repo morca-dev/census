@@ -82,38 +82,48 @@ def test_request_body() raises:
     var s = request_body("{\"week\":\"2026-W49\"}")
     var b = s.as_bytes()
     var all = Range(0, len(b))
-    assert_equal(text(b, field(b, all, "model")), "claude-sonnet-5-5")
-    assert_equal(text(b, field(b, all, "fallbacks")), "default")
-    var format = field(b, field(b, all, "output_config"), "format")
+    assert_equal(text(b, field(b, all, "model")), "zai-org/glm-5.3")
+    assert_equal(text(b, field(b, all, "reasoning_effort")), "medium")
+    var format = field(b, all, "response_format")
     assert_equal(text(b, field(b, format, "type")), "json_schema")
-    var props = field(b, field(b, format, "schema"), "properties")
+    var schema = field(b, field(b, format, "json_schema"), "schema")
+    var props = field(b, schema, "properties")
     assert_true(field(b, props, "intro").found())
     assert_true(field(b, props, "mojo").found())
     assert_true(field(b, props, "max").found())
     var m = each(b, field(b, all, "messages"))
-    assert_equal(len(m), 1)
-    assert_equal(text(b, field(b, m[0], "content")), "{\"week\":\"2026-W49\"}")
-    # No thinking or sampling settings: Sonnet 5.5 refuses most of them.
-    assert_false(field(b, all, "thinking").found())
+    assert_equal(len(m), 2)
+    assert_equal(text(b, field(b, m[0], "role")), "system")
+    assert_true(text(b, field(b, m[0], "content")).startswith("You draft the section"))
+    assert_equal(text(b, field(b, m[1], "role")), "user")
+    assert_equal(text(b, field(b, m[1], "content")), "{\"week\":\"2026-W49\"}")
+    # No Messages API fields, and no sampling settings.
+    assert_false(field(b, all, "system").found())
+    assert_false(field(b, all, "output_config").found())
     assert_false(field(b, all, "temperature").found())
 
 
 def test_parse_reply() raises:
     var ok = parse_reply(200, String(
-        '{"content":[{"type":"thinking","thinking":""},',
-        '{"type":"text","text":"{\\"intro\\":\\"x\\"}"}],',
-        '"stop_reason":"end_turn","usage":{"input_tokens":41234,"output_tokens":987}}',
+        '{"choices":[{"index":0,"message":{"role":"assistant",',
+        '"reasoning_content":"thinking...","content":"{\\"intro\\":\\"x\\"}"},',
+        '"finish_reason":"stop"}],',
+        '"usage":{"prompt_tokens":15950,"completion_tokens":8847,',
+        '"completion_tokens_details":{"reasoning_tokens":7623}}}',
     ))
     assert_equal(ok.error, "")
     assert_equal(ok.text, "{\"intro\":\"x\"}")
-    assert_equal(ok.input_tokens, 41234)
-    assert_equal(ok.output_tokens, 987)
-    var cut = parse_reply(200, '{"content":[{"type":"text","text":"{"}],"stop_reason":"max_tokens","usage":{"input_tokens":5,"output_tokens":7}}')
-    assert_equal(cut.error, "stop_reason max_tokens")
-    assert_equal(cut.output_tokens, 7)
-    assert_equal(parse_reply(200, '{"content":[],"stop_reason":"refusal"}').error, "stop_reason refusal")
-    var bad = parse_reply(401, '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}')
-    assert_equal(bad.error, "HTTP 401: invalid x-api-key")
+    assert_equal(ok.input_tokens, 15950)
+    assert_equal(ok.output_tokens, 8847)
+    var cut = parse_reply(200, '{"choices":[{"message":{"content":"{"},"finish_reason":"length"}],"usage":{"prompt_tokens":5,"completion_tokens":16000}}')
+    assert_equal(cut.error, "finish_reason length")
+    assert_equal(cut.output_tokens, 16000)
+    assert_equal(parse_reply(200, '{"choices":[],"usage":{}}').error, "no choice in the reply")
+    assert_equal(parse_reply(200, '{"choices":[{"message":{"content":null},"finish_reason":"stop"}]}').error, "no content in the reply")
+    var bad = parse_reply(401, '{"error":{"message":"invalid api key","code":"401"}}')
+    assert_equal(bad.error, "HTTP 401: invalid api key")
+    var bare = parse_reply(400, '{"error":"model not found"}')
+    assert_equal(bare.error, "HTTP 400: model not found")
 
 
 comptime ANSWER = (
@@ -163,7 +173,7 @@ def test_render() raises:
     var md = render("2026-W49", MONDAY, "2026-W49-1765000000", parse_draft(ANSWER, facts), facts)
     var want = String(
         "# This Week in Mojo: 2026-W49\n\n",
-        "*Nov 30 to Dec 6, 2026. Draft 2026-W49-1765000000, written by claude-sonnet-5-5",
+        "*Nov 30 to Dec 6, 2026. Draft 2026-W49-1765000000, written by zai-org/glm-5.3",
         " from 8 facts and not yet edited or published.*\n\n",
         "A week of stdlib work.\n\n",
         "## Mojo\n\n",

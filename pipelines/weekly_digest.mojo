@@ -1,7 +1,7 @@
 """Drafts the modular repo section of This Week in Mojo for one week: it
 gathers what changed in Mojo and MAX in modular/modular (commits by area,
 new nightly changelog entries, nightlies and releases) into
-`digest.modular`, then has Claude Sonnet 5.5 write the section from those
+`digest.modular`, then has GLM 5.3 on Modular Cloud write the section from those
 facts into `digest.drafts` and, where `WEEKLY_DRAFTS_DIR` is set, into
 `<week>.md` there, for an editor to review. It publishes and sends nothing.
 Weekly partitions (ISO weeks, Monday to Sunday UTC) from 2026-W46,
@@ -9,7 +9,7 @@ scheduled for Mondays at 07:00 Pacific for the week that just ended, but
 not enabled in morca.toml yet: for now it is run by hand, a week or a
 range at a time.
 
-    ANTHROPIC_API_KEY=... WEEKLY_DRAFTS_DIR=weekly \\
+    MODULAR_API_KEY=... WEEKLY_DRAFTS_DIR=weekly \\
         ./build/weekly_digest run --partitions 2026-W46..2026-W49
 
 `modular_week` runs once per week. It fetches main into a clone without
@@ -26,7 +26,7 @@ gained and lost; one only wrapped differently is none). A week's rows replace th
 earlier run of that week wrote.
 
 `draft_issue` runs once per run, over its weeks. For each it sends the
-week's facts, with their ids, to the Claude API (`draft`), which answers
+week's facts, with their ids, to GLM 5.3 on Modular Cloud (`draft`), which answers
 with an intro and bullets for Mojo and for MAX as JSON, breaking changes
 first and renames grouped, every bullet naming the fact ids it rests on. A bullet that names no fact of the week
 is dropped, and the links in the Markdown are made from the ids. The

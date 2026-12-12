@@ -253,8 +253,8 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   commit under `Mojo/` or `max/` with its product and area (from the paths it
   changed, `src/weekdigest.mojo`), each entry the Mojo and MAX nightly
   changelogs gained over the week, each nightly (its lockfile-pin commit) and
-  each release tag. `draft_issue` sends a week's facts to Claude Sonnet 5.5
-  (`src/draft.mojo`), which answers with JSON bullets that each cite the ids
+  each release tag. `draft_issue` sends a week's facts to GLM 5.3 on
+  Modular Cloud (`src/draft.mojo`), which answers with JSON bullets that each cite the ids
   of the facts they rest on: breaking changes first, renames and other
   related changes grouped into one bullet that says when its list is
   partial, and an entry that changed shown as the words it gained and lost,
@@ -384,20 +384,21 @@ once the download is under way.
 ### This Week in Mojo
 
 weekly_digest drafts the modular repo section of the newsletter for one or
-more weeks. It needs a Claude API key; the clone of modular/modular (about
+more weeks. It needs a Modular Cloud API key (console.modular.com); the clone of modular/modular (about
 100 MB without file contents) is kept in `WEEKLY_WORKDIR` and only fetched
 into on later runs:
 
 ```sh
-export MORCA_WAREHOUSE=$PWD/build/warehouse ANTHROPIC_API_KEY=...
+export MORCA_WAREHOUSE=$PWD/build/warehouse MODULAR_API_KEY=...
 WEEKLY_DRAFTS_DIR=weekly pixi run ./build/weekly_digest run --partitions 2026-W46..2026-W49
 ```
 
-In a Claude Code cloud session, where `ANTHROPIC_API_KEY` doesn't reach
-commands, set the key as `CENSUS_ANTHROPIC_API_KEY` instead.
+In a Claude Code cloud session, where `MODULAR_API_KEY` may not reach
+commands, set the key as `CENSUS_MODULAR_API_KEY` instead.
 
 A week that hasn't ended is refused. Each week's draft is a request of about
-20,000 to 36,000 tokens in (2026-W46..W49), five to ten cents. Without the key, `modular_week`
+12,000 to 23,000 tokens in and 6,000 to 9,500 out (2026-W46..W49), most of
+them reasoning, five to seven cents, and takes about a minute. Without the key, `modular_week`
 still writes `digest.modular` and the run fails at `draft_issue`;
 `weekly_digest resume <run>` drafts once the key is set, without reading
 git again.
