@@ -256,7 +256,7 @@ def _page(
     description: String = "",
     alternate: String = "",
 ) raises -> Response:
-    """The page around `body`; `section` is `repos`, `migrations`, `how` or `ai`, the
+    """The page around `body`; `section` is `repos`, `migrations`, `live`, `weekly`, `how` or `ai`, the
     nav entry to light up (none for the overview and search); `q` fills the search box. An empty `title` is the
     home page, titled with the brand alone; others read "<title> · Mojourney".
     `description` is its meta description (`DESCRIPTION` when empty, most from
@@ -297,6 +297,7 @@ def _page(
         _nav("/repos", "Repos", section == "repos"),
         _nav("/migrations", "Migrations", section == "migrations"),
         _nav("/live", "Live", section == "live"),
+        _nav("/weekly", "Weekly", section == "weekly"),
         _nav("/how", "How it works", section == "how"),
         "<span class=sep aria-hidden=true></span>",
         (

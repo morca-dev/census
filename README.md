@@ -245,9 +245,10 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   writers of these tables take turns. `src/refresh.mojo` has the selection;
   `tests/test_refresh.mojo` tests it.
 - **`pipelines/weekly_digest.mojo`**: weekly partitions (morca `Weekly`,
-  ISO weeks from 2026-W46), the first milestone of This Week in Mojo: the
-  modular repo section, drafted into Markdown for review, with nothing
-  published or sent. `modular_week` reads the week's first-parent commits
+  ISO weeks from 2026-W46), This Week in Mojo: the modular repo section,
+  drafted by a model, and the ecosystem section, counted from the census,
+  assembled into an issue that the console publishes for review and Kit
+  makes into a draft broadcast. `modular_week` reads the week's first-parent commits
   of modular/modular from a clone without file contents
   (`src/modularweek.mojo`) and writes them to `digest.modular` as facts: each
   commit under `Mojo/` or `max/` with its product and area (from the paths it
@@ -261,10 +262,14 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   so only the difference reads as news. A bullet citing none is dropped, and the links
   are made from the ids. The prompt, the answer and the Markdown go to
   `digest.drafts`, and the Markdown to `weekly/<week>.md` when
-  `WEEKLY_DRAFTS_DIR` is set. Scheduled for Mondays at 07:00 Pacific, but
-  `enabled = false` in morca.toml, so for now it runs by hand ("This Week in
-  Mojo" below). `tests/test_weekdigest.mojo` and `tests/test_draft.mojo` test
-  it without git or the network.
+  `WEEKLY_DRAFTS_DIR` is set. `ecosystem_week` counts the week's new
+  libraries, the ones that gained the most stars, the releases published and
+  the Mojo versions repositories moved to (`src/ecosystem.mojo`), as the
+  console counts them, into `digest.ecosystem`; `draft_issue` puts the two
+  sections together as Markdown and HTML (`src/issue.mojo`) in
+  `digest.issues`. Scheduled for Mondays at 07:00 Pacific ("This Week in
+  Mojo" below). `tests/test_weekdigest.mojo`, `tests/test_draft.mojo` and
+  `tests/test_issue.mojo` test it without git or the network.
 - **`bin/console.mojo`**: an overview (`/`: repos, commits and lines of
   Mojo with their change over 30 days, repos per Mojo version family,
   monthly curves from `mojo.commits`, adoption of the newest version,
@@ -383,8 +388,18 @@ once the download is under way.
 
 ### This Week in Mojo
 
-weekly_digest drafts the modular repo section of the newsletter for one or
-more weeks. It needs a Modular Cloud API key (console.modular.com); the clone of modular/modular (about
+On the server, weekly_digest runs on Mondays at 07:00 Pacific for the week
+that ended. Each issue is served at `/weekly/<week>` and in the RSS feed
+`/weekly/feed.xml` (one item per week, the newest issue of it, its HTML in
+`content:encoded`). The newsletter is Kit's RSS feature reading that feed:
+in Kit, an RSS feed of `https://mojourney.dev/weekly/feed.xml`, one email
+per item, with "Send automatically" off, so each issue waits as a draft
+broadcast to be edited and sent from Kit; its email template puts
+`{{ post.content }}` where the issue goes. An edit made in Kit doesn't
+come back to the site. A week run again adds a newer issue, which replaces
+the old one on the site but, as the item's guid stays the week, not in Kit.
+
+By hand, weekly_digest drafts one or more weeks. It needs a Modular Cloud API key (console.modular.com); the clone of modular/modular (about
 100 MB without file contents) is kept in `WEEKLY_WORKDIR` and only fetched
 into on later runs:
 

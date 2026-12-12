@@ -68,6 +68,17 @@ def site_pages() -> List[SitePage]:
             "/api/live",
         ),
         SitePage(
+            "/weekly",
+            "This Week in Mojo",
+            (
+                "The weekly issues: what changed in Mojo and MAX in modular/modular, and the"
+                " ecosystem's new libraries, rising ones, releases and Mojo version moves;"
+                " each issue is at /weekly/<week> (`2026-W49`) and all are in the RSS feed"
+                " /weekly/feed.xml."
+            ),
+            "",
+        ),
+        SitePage(
             "/how",
             "How it works",
             "How the census is built: the Mojo pipelines, the Iceberg tables between them and when each runs.",

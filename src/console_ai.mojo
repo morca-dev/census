@@ -114,7 +114,8 @@ def _xml(s: String) -> String:
 
 
 def sitemap_xml(c: Cache) -> String:
-    """`/sitemap.xml`: the fixed pages, then each repo's page."""
+    """`/sitemap.xml`: the fixed pages, then each issue of This Week in
+    Mojo, then each repo's page."""
     var out = String(
         '<?xml version="1.0" encoding="UTF-8"?>\n',
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n',
@@ -123,6 +124,8 @@ def sitemap_xml(c: Cache) -> String:
         if p.path == REPO_PAGE:
             continue
         out.write("<url><loc>", SITE_URL, _xml(p.path), "</loc></url>\n")
+    for ref w in c.weekly:
+        out.write("<url><loc>", SITE_URL, "/weekly/", _xml(w.week), "</loc></url>\n")
     for ref l in c.libs:
         out.write("<url><loc>", SITE_URL, "/repos/", _xml(l.repo), "</loc></url>\n")
     out += "</urlset>\n"

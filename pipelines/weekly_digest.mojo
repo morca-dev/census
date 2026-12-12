@@ -1,13 +1,17 @@
-"""Drafts the modular repo section of This Week in Mojo for one week: it
-gathers what changed in Mojo and MAX in modular/modular (commits by area,
-new nightly changelog entries, nightlies and releases) into
-`digest.modular`, then has GLM 5.3 on Modular Cloud write the section from those
-facts into `digest.drafts` and, where `WEEKLY_DRAFTS_DIR` is set, into
-`<week>.md` there, for an editor to review. It publishes and sends nothing.
-Weekly partitions (ISO weeks, Monday to Sunday UTC) from 2026-W46,
-scheduled for Mondays at 07:00 Pacific for the week that just ended, but
-not enabled in morca.toml yet: for now it is run by hand, a week or a
-range at a time.
+"""Writes each week's issue of This Week in Mojo, for an editor to review
+before it is sent: a section on what changed in Mojo and MAX in
+modular/modular, drafted by GLM 5.3 on Modular Cloud from the week's facts
+(`digest.modular` to `digest.drafts`), and a section on the ecosystem the
+census sees (new libraries, rising ones, releases, Mojo version moves),
+counted from its tables with no model (`digest.ecosystem`). The assembled
+issue goes to `digest.issues`, which the console serves at /weekly and in
+/weekly/feed.xml; Kit reads that feed and makes each new issue a draft
+broadcast, so nothing is sent until someone sends it from Kit. Weekly
+partitions (ISO weeks, Monday to Sunday UTC) from 2026-W46, scheduled for
+Mondays at 07:00 Pacific for the week that just ended; a past week is
+redone by hand, which adds a newer issue for it.
+
+By hand, for a range of weeks:
 
     MODULAR_API_KEY=... WEEKLY_DRAFTS_DIR=weekly \\
         ./build/weekly_digest run --partitions 2026-W46..2026-W49
@@ -25,15 +29,23 @@ entry that is new or changed is a fact (a changed one as the words it
 gained and lost; one only wrapped differently is none). A week's rows replace the ones an
 earlier run of that week wrote.
 
+`ecosystem_week` runs once per week, after it (`ecosystem.week_facts`):
+libraries whose first Mojo commit is in the week, the ones that gained the most stars, the
+releases published and the Mojo versions repositories moved to, incidental
+Mojo repos left out, as the console counts them. A week's rows replace the
+ones an earlier run wrote.
+
 `draft_issue` runs once per run, over its weeks. For each it sends the
 week's facts, with their ids, to GLM 5.3 on Modular Cloud (`draft`), which answers
 with an intro and bullets for Mojo and for MAX as JSON, breaking changes
 first and renames grouped, every bullet naming the fact ids it rests on. A bullet that names no fact of the week
 is dropped, and the links in the Markdown are made from the ids. The
 prompt, the model's answer and the Markdown are appended to
-`digest.drafts`, so a week drafted again keeps its earlier drafts. A week
-without facts gets a row saying so and no file; a week whose two requests
-gave no draft fails the step.
+`digest.drafts`, so a week drafted again keeps its earlier drafts. Each draft is
+also assembled with the week's ecosystem section into an issue, as
+Markdown and HTML, appended to `digest.issues`. A week without facts gets
+a row saying so, no file and no issue; a week whose two requests gave no
+draft fails the step.
 """
 
 from std.os import getenv, setenv
@@ -45,13 +57,26 @@ from morca.tables import BatchBuilder, append, ensure_table, scan, table
 
 from cols import bool_at, col, i64_at, str_at
 from command import make_dirs
-from draft import MODEL, draft_week, render
+from draft import MODEL, draft_week, render, render_body
+from ecosystem import EcoFact, ecosystem_markdown, week_facts
+from issue import issue_markdown, issue_title, markdown_html
 from lake import (
+    ACTIVITY,
+    COMMITS,
     DIGEST_DRAFTS,
+    DIGEST_ECOSYSTEM,
+    DIGEST_ISSUES,
     DIGEST_MODULAR,
+    MIGRATIONS,
+    RELEASES,
+    REPO_STATS,
+    REPOS,
     add_str_or_null,
     add_ts_or_null,
     digest_drafts_schema,
+    digest_ecosystem_schema,
+    digest_ecosystem_spec,
+    digest_issues_schema,
     digest_modular_schema,
     digest_modular_spec,
 )
@@ -161,12 +186,75 @@ def _facts(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Dict[String, List[Fa
     return out^
 
 
+def ecosystem_week(mut ctx: Ctx, w: ModularWeek) raises -> ModularWeek:
+    """Writes the week's ecosystem facts (`ecosystem.week_facts`) to
+    `digest.ecosystem`, replacing the week's rows, and hands the week on."""
+    var t = ensure_table(ctx, DIGEST_ECOSYSTEM, digest_ecosystem_schema(), digest_ecosystem_spec())
+    var facts = week_facts(w.start)
+    var b = BatchBuilder(digest_ecosystem_schema())
+    var c = b.roots.copy()
+    var counts = Dict[String, Int]()
+    for ref f in facts:
+        counts[f.kind] = counts.get(f.kind, 0) + 1
+        b.add_str(c[0], w.week)
+        b.add_str(c[1], f.kind)
+        b.add_int(c[2], Int64(f.rank))
+        add_str_or_null(b, c[3], f.repo)
+        b.add_int(c[4], f.value)
+        b.add_int(c[5], f.total)
+        add_str_or_null(b, c[6], f.text)
+        add_str_or_null(b, c[7], f.detail)
+        add_str_or_null(b, c[8], f.url)
+    var summary = String()
+    for e in counts.items():
+        summary += String(" ", e.key, "=", e.value)
+    ctx.log(String(w.week, ": ", len(facts), " ecosystem facts:", summary))
+    if b.rows() > 0:
+        _ = append(ctx, t, [b^.build()])
+    return w.copy()
+
+
+def _eco_facts(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Dict[String, List[EcoFact]]:
+    """The facts `digest.ecosystem` has for `weeks`, by week."""
+    var out = Dict[String, List[EcoFact]]()
+    for i in range(len(weeks)):
+        out[weeks.items[i].week] = List[EcoFact]()
+    var t = table(ctx, DIGEST_ECOSYSTEM)
+    if not t.metadata.has_current_snapshot:
+        return out^
+    for b in scan(ctx, t).to_batches():
+        var iw = col(b, "week")
+        var ikind = col(b, "kind")
+        var irank = col(b, "rank")
+        var irepo = col(b, "repo")
+        var ivalue = col(b, "value")
+        var itotal = col(b, "total")
+        var itext = col(b, "text")
+        var idetail = col(b, "detail")
+        var iurl = col(b, "url")
+        for r in range(b.num_rows):
+            var w = str_at(b.column(iw), r)
+            if w not in out:
+                continue
+            out[w].append(EcoFact(
+                str_at(b.column(ikind), r), Int(i64_at(b.column(irank), r)),
+                str_at(b.column(irepo), r), i64_at(b.column(ivalue), r),
+                i64_at(b.column(itotal), r), str_at(b.column(itext), r),
+                str_at(b.column(idetail), r), str_at(b.column(iurl), r),
+            ))
+    return out^
+
+
 def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
     """Drafts each of the run's weeks from its rows in `digest.modular` and
     appends the drafts to `digest.drafts` as one snapshot; returns how many
     weeks got a draft."""
     var t = ensure_table(ctx, DIGEST_DRAFTS, digest_drafts_schema())
+    var ti = ensure_table(ctx, DIGEST_ISSUES, digest_issues_schema())
     var facts = _facts(ctx, weeks)
+    var eco = _eco_facts(ctx, weeks)
+    var bi = BatchBuilder(digest_issues_schema())
+    var ci = bi.roots.copy()
     var dir = getenv("WEEKLY_DRAFTS_DIR")
     var b = BatchBuilder(digest_drafts_schema())
     var c = b.roots.copy()
@@ -196,6 +284,16 @@ def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
                 )
             ref draft = d.draft.value()
             markdown = render(w.week, w.start, id, draft, fs)
+            var title = issue_title(w.start)
+            var body = issue_markdown(render_body(draft, fs), ecosystem_markdown(eco[w.week]))
+            bi.add_str(ci[0], w.week)
+            bi.add_str(ci[1], id)
+            bi.add_int(ci[2], created * 1_000_000)
+            bi.add_str(ci[3], title)
+            bi.add_str(ci[4], draft.intro)
+            bi.add_str(ci[5], body)
+            bi.add_str(ci[6], markdown_html(body))
+            bi.add_str(ci[7], MODEL)
             prompt = d.prompt.copy()
             raw = d.raw.copy()
             bullets = draft.bullets()
@@ -214,6 +312,8 @@ def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
                 var path = String(dir.rstrip("/"), "/", w.week, ".md")
                 with open(path, "w") as f:
                     f.write(markdown)
+                    f.write("\n")
+                    f.write(ecosystem_markdown(eco[w.week]))
                 ctx.log(String(w.week, ": wrote ", path))
         b.add_str(c[0], w.week)
         b.add_str(c[1], id)
@@ -231,6 +331,8 @@ def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
         b.add_int(c[13], Int64(calls))
     if b.rows() > 0:
         _ = append(ctx, t, [b^.build()])
+    if bi.rows() > 0:
+        _ = append(ctx, ti, [bi^.build()])
     return drafted
 
 
@@ -247,26 +349,42 @@ comptime ModularWeekStep = Step[
     retries=1,
     replaces=[DIGEST_MODULAR],
 ]
+# `Mapped` after `modular_week`: once per week, given that week's
+# `ModularWeek`, which it hands on. It reads the census's tables the way the
+# console does (`model.libraries`), so the issue agrees with the site.
+comptime EcosystemWeekStep = Step[
+    "ecosystem_week",
+    ModularWeek,
+    ModularWeek,
+    ecosystem_week,
+    Mapped,
+    after=ModularWeekStep,
+    retries=1,
+    reads=[REPOS, COMMITS, REPO_STATS, ACTIVITY, RELEASES, MIGRATIONS],
+    replaces=[DIGEST_ECOSYSTEM],
+]
 # `Gather`: once per run, with every week's `ModularWeek`. It reads the
-# facts back from the table rather than taking them as the step's input,
-# which morca keeps small. `writes=`, not `replaces=`: every draft is kept.
+# facts back from the tables rather than taking them as the step's input,
+# which morca keeps small. `writes=`, not `replaces=`: every draft and
+# every issue is kept; the console serves each week's newest issue.
 comptime DraftIssue = Step[
     "draft_issue",
     Seq[ModularWeek],
     Int,
     draft_issue,
     Gather,
-    after=ModularWeekStep,
+    after=EcosystemWeekStep,
     retries=1,
-    reads=[DIGEST_MODULAR],
-    writes=[DIGEST_DRAFTS],
+    reads=[DIGEST_MODULAR, DIGEST_ECOSYSTEM],
+    writes=[DIGEST_DRAFTS, DIGEST_ISSUES],
 ]
 # Mondays at 07:00 Pacific, for the week that ended on Sunday
 # (`fire=Previous`, the default, spelled out); `catchup=False` so a missed
-# Monday doesn't pile up drafts. morca.toml keeps it off for now.
+# Monday doesn't pile up drafts.
 comptime WeeklyDigest = Pipeline[
     "weekly_digest",
     ModularWeekStep,
+    EcosystemWeekStep,
     DraftIssue,
     partitions=Weekly["2026-W46"],
     schedule=Cron["0 7 * * 1", "America/Los_Angeles"],

@@ -1,0 +1,124 @@
+"""This Week in Mojo as published: the ecosystem section's Markdown
+(`ecosystem.ecosystem_markdown`), the issue's title and body
+(`issue`), and the HTML made from the Markdown (`issue.markdown_html`)."""
+
+from std.testing import TestSuite, assert_equal, assert_false, assert_true
+
+from ecosystem import EcoFact, ecosystem_markdown
+from issue import inline_html, issue_markdown, issue_title, markdown_html
+
+
+def _f(kind: String, rank: Int, repo: String, value: Int64, total: Int64, text: String, detail: String = "") -> EcoFact:
+    var url = String()
+    if kind == "release":
+        url = String("https://github.com/", repo, "/releases/tag/", text)
+    elif repo:
+        url = String("https://mojourney.dev/repos/", repo)
+    return EcoFact(kind, rank, repo, value, total, text, detail, url)
+
+
+def _facts() -> List[EcoFact]:
+    return [
+        # Written out of rank order: the section sorts them.
+        _f("new", 1, "bob/json", 3, 3, ""),
+        _f("new", 0, "acme/toml", 12, 12, "A TOML reader"),
+        _f("rising", 0, "acme/http", 40, 512, "HTTP for Mojo"),
+        _f("rising", 1, "carol/one", 1, 9, ""),
+        _f("release", 0, "acme/http", 512, 0, "v1.2.0", "Faster parsing"),
+        _f("release", 1, "bob/json", 3, 1, "v0.1.0-rc1"),
+        _f("version", 0, "", 7, 0, "26.1"),
+        _f("total", 0, "", 3, 0, "new"),
+        _f("total", 1, "", 25, 0, "active"),
+        _f("total", 2, "", 2, 0, "releases"),
+        _f("total", 3, "", 1, 0, "stars"),
+    ]
+
+
+def test_ecosystem_markdown() raises:
+    var md = ecosystem_markdown(_facts())
+    assert_true(md.startswith("## Around the ecosystem\n\n"))
+    assert_true(
+        "3 new Mojo libraries this week, 25 repos with pushes, 2 releases and 1 new star." in md, md
+    )
+    assert_true(
+        "- [acme/toml](https://mojourney.dev/repos/acme/toml): A TOML reader\n"
+        "- [bob/json](https://mojourney.dev/repos/bob/json)\n"
+        "- And 1 more on [Mojourney](https://mojourney.dev/repos).\n" in md,
+        md,
+    )
+    assert_true(
+        "- [acme/http](https://mojourney.dev/repos/acme/http) gained 40 stars, to 512: HTTP for Mojo\n"
+        "- [carol/one](https://mojourney.dev/repos/carol/one) gained 1 star, to 9\n" in md,
+        md,
+    )
+    assert_true(
+        "- [acme/http](https://mojourney.dev/repos/acme/http)"
+        " [v1.2.0](https://github.com/acme/http/releases/tag/v1.2.0): Faster parsing\n" in md,
+        md,
+    )
+    assert_true("[v0.1.0-rc1](https://github.com/bob/json/releases/tag/v0.1.0-rc1) (pre-release)\n" in md, md)
+    assert_false("- And " in md[byte = md.find("### Releases").or_else(0) :], md)
+    assert_true("- 7 repos moved to Mojo `26.1`.\n" in md, md)
+
+
+def test_ecosystem_quiet_week() raises:
+    var facts: List[EcoFact] = [
+        _f("total", 0, "", 0, 0, "new"),
+        _f("total", 1, "", 1, 0, "active"),
+        _f("total", 2, "", 0, 0, "releases"),
+        _f("total", 3, "", 0, 0, "stars"),
+    ]
+    var md = ecosystem_markdown(facts)
+    assert_true("0 new Mojo libraries this week, 1 repo with pushes, 0 releases and 0 new stars." in md, md)
+    assert_false("###" in md, md)
+
+
+def test_issue_title() raises:
+    # 2026-11-30 is a Monday: 20_787 days after 1970-01-01.
+    assert_equal(issue_title(20_787 * 86400), "This Week in Mojo: Nov 30 to Dec 6, 2026")
+    # Across a year: 2026-12-28 to 2027-01-03.
+    assert_equal(
+        issue_title(20_815 * 86400), "This Week in Mojo: Dec 28, 2026 to Jan 3, 2027"
+    )
+
+
+def test_issue_markdown() raises:
+    assert_equal(issue_markdown("intro\n\n## Mojo\n\n", "## Around\n"), "intro\n\n## Mojo\n\n## Around\n")
+
+
+def test_inline_html() raises:
+    assert_equal(inline_html("a <b> & `x<y>`"), "a &lt;b&gt; &amp; <code>x&lt;y&gt;</code>")
+    assert_equal(
+        inline_html("[`List`](https://e.com/a?b=1&c=2) moved"),
+        "<a href=\"https://e.com/a?b=1&amp;c=2\"><code>List</code></a> moved",
+    )
+    # Unclosed marks are text.
+    assert_equal(inline_html("a [b and `c"), "a [b and `c")
+    assert_equal(inline_html("[x](y"), "[x](y")
+
+
+def test_markdown_html() raises:
+    var md = String(
+        "Intro line one\nand two.\n\n",
+        "## Mojo\n\n",
+        "- First ([a1](https://x/1))\n",
+        "- Second\n\n",
+        "### Sub\n",
+        "Text after.\n",
+    )
+    assert_equal(
+        markdown_html(md),
+        String(
+            "<p>Intro line one and two.</p>\n",
+            "<h2>Mojo</h2>\n",
+            "<ul>\n<li>First (<a href=\"https://x/1\">a1</a>)</li>\n<li>Second</li>\n</ul>\n",
+            "<h3>Sub</h3>\n",
+            "<p>Text after.</p>\n",
+        ),
+    )
+    # A list running to the end is closed.
+    assert_equal(markdown_html("- a\n- b"), "<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n")
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

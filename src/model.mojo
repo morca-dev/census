@@ -886,8 +886,8 @@ struct Sources(Copyable, Movable):
 
     var ids: List[Int64]
     """The current snapshot id of each table `read_sources` looks at (repos,
-    commits, repo_stats, activity, ..., repo_embeddings), -1 for a table that doesn't exist or is
-    empty."""
+    commits, repo_stats, activity, ..., repo_embeddings, then
+    digest.issues), -1 for a table that doesn't exist or is empty."""
     var as_of_ms: Int64
     """The newest snapshot time of those tables."""
     var days: Int
@@ -943,6 +943,13 @@ def read_sources() raises -> Sources:
             continue
         out.ids.append(t.value().metadata.current_snapshot_id)
         out.as_of_ms = max(out.as_of_ms, t.value().metadata.current_snapshot().timestamp_ms)
+    # This Week in Mojo's issues: a new one rebuilds, but isn't the census's
+    # data, so it leaves `as_of_ms` alone.
+    var issues = try_load("digest", "issues")
+    if issues and issues.value().metadata.has_current_snapshot:
+        out.ids.append(issues.value().metadata.current_snapshot_id)
+    else:
+        out.ids.append(-1)
     return out^
 
 

@@ -122,15 +122,13 @@ env = { DISTA_WORKER_SLOTS = "2" }
 # under it: 60 repositories here, 50 in the others.
 concurrency = { key = "mojo_repo_rows", limit = 1 }
 
-# This Week in Mojo, milestone 1 (pipelines/weekly_digest.mojo): off, so the
-# server neither registers nor schedules it; it is run by hand where the
-# drafts are reviewed (README, "This Week in Mojo"). To turn it on: store the
-# Modular Cloud API key as orca/modular-cloud-api-key, then remove `enabled`.
-# A draft is one request to GLM 5.3, about 12,000 to 23,000 tokens in and
-# 6,000 to 9,500 out, most of them reasoning.
+# This Week in Mojo (pipelines/weekly_digest.mojo): Mondays at 07:00 Pacific,
+# for the week that ended. A draft is one request to GLM 5.3 on Modular
+# Cloud, about 12,000 to 23,000 tokens in and 6,000 to 17,000 out, most of
+# them reasoning (5 to 11 cents). ecosystem_week reads mojo.repos and
+# mojo.commits whole, as the console does, hence the 4 GB.
 [pipelines.weekly_digest]
-enabled = false
-memory_gb = "auto..2"
+memory_gb = "auto..4"
 secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key" }
 
 [pipelines.ballast]
