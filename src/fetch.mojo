@@ -1,6 +1,6 @@
 """HTTP: GH Archive files, GitHub's REST API and raw files, whether a
-package is on anaconda.org (`head_status`), and the Claude API
-(`claude_messages`).
+package is on anaconda.org (`head_status`), and Modular Cloud's
+OpenAI-compatible inference API (`modular_chat`).
 
 Uses flare's blocking `HttpClient`, with a read timeout as well as the
 connect timeout: without one a stalled connection blocks a read forever
@@ -634,34 +634,28 @@ def github_graphql(body: String) raises -> Reply:
     )
 
 
-comptime CLAUDE_API = "https://api.anthropic.com"
-comptime CLAUDE_API_VERSION = "2026-10-21"
-comptime CLAUDE_FALLBACK_BETA = "server-side-fallback-2026-07-01"
-"""The beta a request's `fallbacks` needs (`claude.request_body` sends
-`"fallbacks": "default"`)."""
+comptime MODULAR_API = "https://api.modular.com"
 
 
-def claude_messages(body: String, timeout_ms: Int = 600_000) raises -> Reply:
-    """POST `body` to the Claude API's Messages endpoint with
-    `ANTHROPIC_API_KEY` (morca gives runs the secret), else
-    `CENSUS_ANTHROPIC_API_KEY` (cloud sessions don't pass the first name to
-    commands), raising without either, and any status back as a `Reply`. `CLAUDE_API_URL` replaces the host,
-    for a test's local server. The reply is read whole, not streamed, so
-    `timeout_ms` bounds each read: a draft's answer takes a minute or two
-    to start."""
-    var key = getenv("ANTHROPIC_API_KEY")
+def modular_chat(body: String, timeout_ms: Int = 600_000) raises -> Reply:
+    """POST `body` to Modular Cloud's OpenAI-compatible chat completions
+    endpoint with `MODULAR_API_KEY` (morca gives runs the secret), else
+    `CENSUS_MODULAR_API_KEY` (cloud sessions don't pass every name to
+    commands), raising without either, and any status back as a `Reply`.
+    `MODULAR_API_URL` replaces the host, for a test's local server. The
+    reply is read whole, not streamed, so `timeout_ms` bounds each read: a
+    draft's answer, reasoning included, takes a minute or two."""
+    var key = getenv("MODULAR_API_KEY")
     if not key:
-        key = getenv("CENSUS_ANTHROPIC_API_KEY")
+        key = getenv("CENSUS_MODULAR_API_KEY")
     if not key:
-        raise Error("ANTHROPIC_API_KEY (or CENSUS_ANTHROPIC_API_KEY) is not set")
+        raise Error("MODULAR_API_KEY (or CENSUS_MODULAR_API_KEY) is not set")
     var c = _client(30_000, timeout_ms)
-    var url = String(getenv("CLAUDE_API_URL", CLAUDE_API).rstrip("/"), "/v1/messages")
+    var url = String(getenv("MODULAR_API_URL", MODULAR_API).rstrip("/"), "/v1/chat/completions")
     var req = Request(method="POST", url=url, body=List[UInt8](body.as_bytes()))
     req.headers.set("User-Agent", USER_AGENT)
     req.headers.set("Content-Type", "application/json")
-    req.headers.set("x-api-key", key)
-    req.headers.set("anthropic-version", CLAUDE_API_VERSION)
-    req.headers.set("anthropic-beta", CLAUDE_FALLBACK_BETA)
+    req.headers.set("Authorization", String("Bearer ", key))
     var resp = c.send(req)
     return Reply(resp.status, resp.text(), -1, _header_int(resp, "retry-after"), -1)
 

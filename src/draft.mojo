@@ -1,4 +1,5 @@
-"""Drafts an issue of This Week in Mojo from a week's facts with Claude.
+"""Drafts an issue of This Week in Mojo from a week's facts with GLM 5.3 on
+Modular Cloud.
 
 The model only rewrites what the pipeline gathered: `bundle` is the week's
 facts as JSON, each with its id, and a changelog entry that changed as
@@ -6,33 +7,40 @@ its first line, the words it gained and the words it lost, apart; `SYSTEM` asks 
 intro and up to `MOJO_BULLETS` and `MAX_BULLETS` bullets, breaking changes
 first, renames and other related changes grouped into one bullet that says
 when its list is partial, each naming the fact ids it rests on, as JSON
-that `SCHEMA` constrains (the API's structured outputs);
+that `SCHEMA` constrains (the API's structured outputs, `response_format`);
 `parse_draft` reads the answer and drops a bullet that cites no fact of the
 week; `render` writes the Markdown an editor reviews, with each bullet's
 links made from its facts, and the nightlies and releases listed from the
-facts themselves. `ask` makes the request (`fetch.claude_messages`), again
+facts themselves. `ask` makes the request (`fetch.modular_chat`, an
+OpenAI-style chat completion), again
 on a rate limit or a server error, and `draft_week` asks a second time if
 the answer isn't the JSON asked for.
 """
 
-from fetch import claude_messages
+from fetch import modular_chat
 from jscan import Range, each, field, text
 from lake import json_quote
 from retry import backoff_ms, log_retry, nap_ms, retryable_status
 from weekdigest import MAX, MOJO, WAS, Fact
 
 
-comptime MODEL = "claude-sonnet-5-5"
-comptime MAX_TOKENS = 16000
-"""The answer's ceiling, thinking included; a draft is about 1,500."""
+comptime MODEL = "zai-org/glm-5.3"
+"""Chosen over the other Modular Cloud models and Claude Sonnet 5.5 on
+2026-W46..W49 (#279): as accurate as Sonnet, better at breaking changes
+and at keeping a fact's scope, and a little cheaper."""
+comptime MAX_TOKENS = 32000
+"""The answer's ceiling, reasoning included; a draft is 6,000 to 16,000
+tokens, most of them reasoning (W47 went past 16,000)."""
 comptime EFFORT = "medium"
+"""`reasoning_effort`."""
 comptime MOJO_BULLETS = 6
 comptime MAX_BULLETS = 4
 comptime BULLET_FACTS = 4
 """Fact ids kept per bullet."""
-comptime INPUT_USD_PER_MTOK = 2.0
-comptime OUTPUT_USD_PER_MTOK = 10.0
-"""Claude Sonnet 5.5's prices, for the cost a run logs."""
+comptime INPUT_USD_PER_MTOK = 1.4
+comptime OUTPUT_USD_PER_MTOK = 4.4
+"""GLM 5.3's prices on Modular Cloud, for the cost a run logs; reasoning
+tokens are billed as output."""
 
 comptime SYSTEM = (
     "You draft the section of This Week in Mojo that says what changed in"
@@ -54,7 +62,12 @@ comptime SYSTEM = (
     " between `lost` and `gained` and nothing else: a bullet about a changed"
     " entry says what is different now (a new name, a corrected detail, an"
     " added case), never what `first_line` says. When the difference is only"
-    " rewording, the entry is not news.\n"
+    " rewording, the entry is not news. Nor is it when the difference only"
+    " corrects a name or a path in the entry's own text (a module path, a"
+    " spelling) and the week's commits that edited the changelog in that area"
+    " are documentation commits, such as `[Docs]` ones: the changelog fixed"
+    " how it described an old change, and nothing changed for users that"
+    " week. Leave such an entry out.\n"
     "- `commits`: the week's commits by area, subject lines only. Use them to"
     " judge what mattered and to notice user-visible work the changelog"
     ' doesn\'t cover yet. `"notes": true` means the commit edited the'
@@ -106,8 +119,17 @@ comptime SYSTEM = (
     " add version numbers, dates, names or counts that aren't in them. Keep"
     " the scope a fact states: when an entry is about one command, model,"
     " platform or backend, or says what still works as before, say so rather"
-    " than making the change sound general. Don't write links or raw ids in"
-    " the text; links are added from `facts`.\n"
+    " than making the change sound general. Keep its conditions and"
+    " exceptions too: when an entry says that something still works, or"
+    " applies only unless or until something else, the bullet says so. When"
+    " an entry lists several items and says something of only one of them,"
+    " say it of that one alone: a sentence under one item of a list is not"
+    " about the others. For example, in an entry that reads \"These types"
+    " now use lowercase names: - `A`: `x`, `y`. - `B`: `p`, `q`. Patterns use"
+    " the new names too.\", only `B`'s patterns change; write \"`A` and `B`"
+    " now use lowercase names, and `B`'s patterns use them too\", not that"
+    " both types' patterns change. Don't write links, raw ids or fact ids in the text;"
+    " links are added from `facts`.\n"
     "\n"
     "Keep the tone of release notes written by a careful engineer: no hype"
     " words (exciting, powerful, massive, game-changing and the like), no"
@@ -250,30 +272,28 @@ def bundle(week: String, start: Int64, facts: List[Fact]) -> String:
 
 
 def request_body(user: String) -> String:
-    """The Messages request for a draft: `SYSTEM`, the bundle, and the
-    answer constrained to `SCHEMA`. Thinking is left adaptive (the model's
-    default); `"fallbacks": "default"` lets the API answer with another
-    model if a safety classifier declines the request."""
+    """The chat completion request for a draft: `SYSTEM` and the bundle as
+    the system and user messages, `EFFORT` as `reasoning_effort`, and the
+    answer constrained to `SCHEMA` (Modular Cloud always enforces it)."""
     return String(
         '{"model":', json_quote(MODEL),
         ',"max_tokens":', MAX_TOKENS,
-        ',"fallbacks":"default"',
-        ',"output_config":{"effort":', json_quote(EFFORT),
-        ',"format":{"type":"json_schema","schema":', SCHEMA, "}}",
-        ',"system":', json_quote(SYSTEM),
-        ',"messages":[{"role":"user","content":', json_quote(user), "}]}",
+        ',"reasoning_effort":', json_quote(EFFORT),
+        ',"response_format":{"type":"json_schema","json_schema":{"name":"draft","schema":', SCHEMA, "}}",
+        ',"messages":[{"role":"system","content":', json_quote(SYSTEM),
+        '},{"role":"user","content":', json_quote(user), "}]}",
     )
 
 
 @fieldwise_init
 struct Answer(Copyable, Movable):
-    """What a Messages reply said."""
+    """What a chat completion reply said."""
 
     var error: String
     """Empty when `text` is the model's answer; else why not (the API's
-    error message, or a stop reason other than `end_turn`)."""
+    error message, or a finish reason other than `stop`)."""
     var text: String
-    """The first text block: the JSON asked for."""
+    """The first choice's message content: the JSON asked for."""
     var input_tokens: Int64
     var output_tokens: Int64
 
@@ -288,23 +308,30 @@ def _int(b: Span[UInt8, _], r: Range) -> Int64:
 
 
 def parse_reply(status: Int, body: String) -> Answer:
-    """A Messages reply as an `Answer`. A refusal or an answer cut off at
-    `max_tokens` is an error: its text isn't a whole draft."""
+    """A chat completion reply as an `Answer`. An answer cut off at
+    `max_tokens` (`length`) or filtered is an error: its text isn't a whole
+    draft. Reasoning tokens are in `completion_tokens`."""
     var b = body.as_bytes()
     var all = Range(0, len(b))
     if status != 200:
-        var message = text(b, field(b, field(b, all, "error"), "message"))
+        var err = field(b, all, "error")
+        var message = text(b, field(b, err, "message"))
+        if not message:
+            message = text(b, err)
         return Answer(String("HTTP ", status, ": ", message), String(), 0, 0)
     var usage = field(b, all, "usage")
-    var tokens_in = _int(b, field(b, usage, "input_tokens"))
-    var tokens_out = _int(b, field(b, usage, "output_tokens"))
-    var stop = text(b, field(b, all, "stop_reason"))
-    if stop != "end_turn":
-        return Answer(String("stop_reason ", stop), String(), tokens_in, tokens_out)
-    for block in each(b, field(b, all, "content")):
-        if text(b, field(b, block, "type")) == "text":
-            return Answer(String(), text(b, field(b, block, "text")), tokens_in, tokens_out)
-    return Answer(String("no text in the reply"), String(), tokens_in, tokens_out)
+    var tokens_in = _int(b, field(b, usage, "prompt_tokens"))
+    var tokens_out = _int(b, field(b, usage, "completion_tokens"))
+    var choices = each(b, field(b, all, "choices"))
+    if len(choices) == 0:
+        return Answer(String("no choice in the reply"), String(), tokens_in, tokens_out)
+    var finish = text(b, field(b, choices[0], "finish_reason"))
+    if finish != "stop":
+        return Answer(String("finish_reason ", finish), String(), tokens_in, tokens_out)
+    var content = text(b, field(b, field(b, choices[0], "message"), "content"))
+    if not content:
+        return Answer(String("no content in the reply"), String(), tokens_in, tokens_out)
+    return Answer(String(), content, tokens_in, tokens_out)
 
 
 def ask(user: String, tries: Int = 4) raises -> Answer:
@@ -314,13 +341,13 @@ def ask(user: String, tries: Int = 4) raises -> Answer:
     var body = request_body(user)
     var attempt = 1
     while True:
-        var r = claude_messages(body)
+        var r = modular_chat(body)
         if not retryable_status(r.status) or attempt >= tries:
             return parse_reply(r.status, r.body)
         var wait = backoff_ms(attempt + 1, cap_ms=120_000)
         if r.retry_after > 0:
             wait = min(r.retry_after, 300) * 1000
-        log_retry("claude", attempt, tries, wait, String("HTTP ", r.status))
+        log_retry("modular", attempt, tries, wait, String("HTTP ", r.status))
         nap_ms(wait)
         attempt += 1
 
@@ -497,7 +524,7 @@ struct Drafted(Movable):
     var calls: Int
 
     def usd(self) -> Float64:
-        """What the requests cost at Sonnet 5.5's prices."""
+        """What the requests cost at GLM 5.3's prices."""
         return (
             Float64(self.input_tokens) * INPUT_USD_PER_MTOK
             + Float64(self.output_tokens) * OUTPUT_USD_PER_MTOK
@@ -505,9 +532,9 @@ struct Drafted(Movable):
 
 
 def draft_week(week: String, start: Int64, facts: List[Fact]) raises -> Drafted:
-    """Asks Claude for the week's draft, once more if the first answer
-    isn't a draft (an API error that isn't worth retrying, a refusal, an
-    answer cut off, JSON that doesn't parse)."""
+    """Asks the model for the week's draft, once more if the first answer
+    isn't a draft (an API error that isn't worth retrying, an answer cut
+    off, JSON that doesn't parse)."""
     var user = bundle(week, start, facts)
     var out = Drafted(
         None, String(), String("system:\n", SYSTEM, "\n\nuser:\n", user), String(), 0, 0, 0,
