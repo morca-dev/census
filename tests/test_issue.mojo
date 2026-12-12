@@ -31,6 +31,7 @@ def _facts() -> List[EcoFact]:
         _f("total", 1, "", 25, 0, "active"),
         _f("total", 2, "", 2, 0, "releases"),
         _f("total", 3, "", 1, 0, "stars"),
+        _f("total", 4, "", 7, 0, "activity_days"),
     ]
 
 
@@ -67,10 +68,27 @@ def test_ecosystem_quiet_week() raises:
         _f("total", 1, "", 1, 0, "active"),
         _f("total", 2, "", 0, 0, "releases"),
         _f("total", 3, "", 0, 0, "stars"),
+        _f("total", 4, "", 7, 0, "activity_days"),
     ]
     var md = ecosystem_markdown(facts)
     assert_true("0 new Mojo libraries this week, 1 repo with pushes, 0 releases and 0 new stars." in md, md)
     assert_false("###" in md, md)
+
+
+def test_ecosystem_without_activity() raises:
+    """mojo_activity behind: no zeros for pushes, stars or releases, and no
+    rising or release list, but the new libraries and versions stay."""
+    var facts = _facts()
+    for ref f in facts:
+        if f.text == "activity_days":
+            f.value = 0
+    var md = ecosystem_markdown(facts)
+    assert_true("public GitHub repos: 3 new Mojo libraries this week.\n" in md, md)
+    assert_false("pushes" in md, md)
+    assert_false("### Rising" in md, md)
+    assert_false("### Releases" in md, md)
+    assert_true("### New libraries" in md, md)
+    assert_true("### Mojo versions" in md, md)
 
 
 def test_issue_title() raises:

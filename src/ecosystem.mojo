@@ -10,8 +10,11 @@ version moves from mojo.migrations. Nothing here is written by a model:
 each line is a number or a repository's own description.
 
 Kinds of `EcoFact`:
-- `total`: `text` names the number (`new`, `active`, `releases`, `stars`),
-  `value` is it.
+- `total`: `text` names the number (`new`, `active`, `releases`, `stars`,
+  `activity_days`: the days of the week mojo.activity has rows for), `value`
+  is it. With no activity day, mojo_activity hasn't reached the week (it
+  writes mojo.activity and mojo.releases), so the section leaves out what
+  comes from those tables rather than print zeros.
 - `new`: a library whose first Mojo commit is in the week; `value` its
   stars.
 - `rising`: a library that gained stars in the week, new ones left out;
@@ -59,9 +62,12 @@ struct _Week(Copyable, Movable):
     var pushes: Int64
 
 
-def _week_activity(first_day: Int, last_day: Int) raises -> Dict[String, _Week]:
+def _week_activity(
+    first_day: Int, last_day: Int, mut days: Dict[Int, Bool]
+) raises -> Dict[String, _Week]:
     """Stars and pushes per repository name (as GH Archive had it) on the
-    days `first_day` to `last_day`, from mojo.activity."""
+    days `first_day` to `last_day`, from mojo.activity; `days` gets each of
+    those days the table has a row for."""
     var out = Dict[String, _Week]()
     var t = try_load("mojo", "activity")
     if not t:
@@ -75,6 +81,7 @@ def _week_activity(first_day: Int, last_day: Int) raises -> Dict[String, _Week]:
             var day = Int(i32_at(b.column(c_day), r))
             if day < first_day or day > last_day:
                 continue
+            days[day] = True
             var s = i64_at(b.column(c_stars), r)
             var p = i64_at(b.column(c_pushes), r)
             if s == 0 and p == 0:
@@ -177,7 +184,8 @@ def week_facts(start: Int64) raises -> List[EcoFact]:
     var gained = Dict[String, Int64]()
     var active = Dict[String, Bool]()
     var stars_sum = Int64(0)
-    for e in _week_activity(first_day, last_day).items():
+    var days = Dict[Int, Bool]()
+    for e in _week_activity(first_day, last_day, days).items():
         var key = e.key.lower()
         if key not in name_of:
             continue
@@ -272,6 +280,7 @@ def week_facts(start: Int64) raises -> List[EcoFact]:
         var i = vidx[k]
         out.append(EcoFact("version", k, String(), counts[i], 0, vers[i], String(), String()))
 
+    out.append(EcoFact("total", 4, String(), Int64(len(days)), 0, "activity_days", String(), String()))
     out.append(EcoFact("total", 0, String(), Int64(len(new_names)), 0, "new", String(), String()))
     out.append(EcoFact("total", 1, String(), Int64(len(active)), 0, "active", String(), String()))
     out.append(EcoFact("total", 2, String(), Int64(len(rel_repo)), 0, "releases", String(), String()))
@@ -310,16 +319,22 @@ def _described(f: EcoFact) -> String:
 def ecosystem_markdown(facts: List[EcoFact]) -> String:
     """The section as Markdown: a sentence of totals, then new libraries,
     rising ones, releases and Mojo version moves, each list only when it has
-    something."""
+    something. A week mojo.activity has no day of (`activity_days` 0) gets
+    neither the totals nor the lists that come from it."""
     var new = _total(facts, "new")
+    var has_activity = _total(facts, "activity_days") > 0
     var out = String(
         "## Around the ecosystem\n\n",
         "From [Mojourney](", SITE, ")'s census of public GitHub repos: ",
-        _plural(new, "new Mojo library", "new Mojo libraries"), " this week, ",
-        _plural(_total(facts, "active"), "repo", "repos"), " with pushes, ",
-        _plural(_total(facts, "releases"), "release", "releases"), " and ",
-        _plural(_total(facts, "stars"), "new star", "new stars"), ".\n\n",
+        _plural(new, "new Mojo library", "new Mojo libraries"), " this week",
     )
+    if has_activity:
+        out.write(
+            ", ", _plural(_total(facts, "active"), "repo", "repos"), " with pushes, ",
+            _plural(_total(facts, "releases"), "release", "releases"), " and ",
+            _plural(_total(facts, "stars"), "new star", "new stars"),
+        )
+    out += ".\n\n"
     var news = _of(facts, "new")
     if len(news) > 0:
         out += "### New libraries\n\n"
@@ -329,7 +344,7 @@ def ecosystem_markdown(facts: List[EcoFact]) -> String:
             out += String("- And ", new - Int64(len(news)), " more on [Mojourney](", SITE, "/repos).\n")
         out += "\n"
     var rising = _of(facts, "rising")
-    if len(rising) > 0:
+    if has_activity and len(rising) > 0:
         out += "### Rising\n\n"
         for ref f in rising:
             out += String(
@@ -338,7 +353,7 @@ def ecosystem_markdown(facts: List[EcoFact]) -> String:
             )
         out += "\n"
     var rels = _of(facts, "release")
-    if len(rels) > 0:
+    if has_activity and len(rels) > 0:
         out += "### Releases\n\n"
         for ref f in rels:
             var line = String("- [", f.repo, "](", SITE, "/repos/", f.repo, ") [", f.text, "](", f.url, ")")
