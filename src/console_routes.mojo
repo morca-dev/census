@@ -22,6 +22,7 @@ from console_mcp import McpSite, new_mcp_state
 from console_migrations import migrations_page
 from console_overview import overview
 from console_repo import repo_page
+from console_weekly import ARCHIVE, FEED, ONE, WeeklySite
 
 
 def _warming_up() raises -> Response:
@@ -160,6 +161,9 @@ def console_router(cache: Int, checks: Int, model: Int, live: Int, mcp: Int = 0)
     r.get("/versions", _moved_to_migrations)
     r.get("/live", LiveSite(live, False))
     r.get("/api/live", LiveSite(live, True))
+    r.get("/weekly", WeeklySite(cache, ARCHIVE))
+    r.get("/weekly/feed.xml", WeeklySite(cache, FEED))
+    r.get("/weekly/:week", WeeklySite(cache, ONE))
     r.get("/how", HowSite(cache, live))
     r.get("/how/optimizations", optimizations)
     r.get("/how/changelog", changelog)

@@ -46,6 +46,7 @@ from issues import RepoIssues, add_issue_months, read_issue_rows, summarize
 from similar import Embeddings, Neighbor, nearest, read_embeddings
 from categories import categorize
 from incidental import is_incidental, without_incidental
+from weekly_issues import WeeklyIssue, read_issues
 
 
 comptime REFRESH_SECS = 1800
@@ -181,6 +182,9 @@ struct Cache(Movable):
     var measures: Dict[String, Measure]
     """The newest row of mojo.measures of each pipeline and name
     (`measures.latest_of`), for How it works' numbers."""
+    var weekly: List[WeeklyIssue]
+    """Each week's issue of This Week in Mojo, newest first
+    (`weekly_issues.read_issues`)."""
 
     def __init__(out self):
         self.ready = False
@@ -231,6 +235,7 @@ struct Cache(Movable):
         self.categories = List[String]()
         self.moved = Dict[String, String]()
         self.measures = Dict[String, Measure]()
+        self.weekly = List[WeeklyIssue]()
 
     def _build(mut self, today: Int, var src: Sources) raises:
         var b = Builder(today)
@@ -445,6 +450,7 @@ struct Cache(Movable):
         self.emb = emb^
         self.moved = moved^
         self.measures = latest_measures()
+        self.weekly = read_issues()
         self.repo_rows = b.repo_rows
         self.sources = src^
         self.built_day = today

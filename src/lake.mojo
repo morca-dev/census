@@ -39,6 +39,8 @@ comptime MEASURES = "mojo.measures"
 comptime REFRESHED = "mojo.refreshed"
 comptime DIGEST_MODULAR = "digest.modular"
 comptime DIGEST_DRAFTS = "digest.drafts"
+comptime DIGEST_ECOSYSTEM = "digest.ecosystem"
+comptime DIGEST_ISSUES = "digest.issues"
 
 comptime EVENTS_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -638,6 +640,57 @@ def digest_modular_spec() raises -> PartitionSpec:
 
 def digest_drafts_schema() raises -> Schema:
     return Schema.parse(DIGEST_DRAFTS_SCHEMA)
+
+
+comptime DIGEST_ECOSYSTEM_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"kind","required":true,"type":"string"},'
+    '{"id":3,"name":"rank","required":true,"type":"long"},'
+    '{"id":4,"name":"repo","required":false,"type":"string"},'
+    '{"id":5,"name":"value","required":true,"type":"long"},'
+    '{"id":6,"name":"total","required":true,"type":"long"},'
+    '{"id":7,"name":"text","required":false,"type":"string"},'
+    '{"id":8,"name":"detail","required":false,"type":"string"},'
+    '{"id":9,"name":"url","required":false,"type":"string"}]}'
+)
+"""One row per fact of a week of the Mojo ecosystem as the census sees it
+(`ecosystem.EcoFact`, which says what each column holds), written by
+weekly_digest's ecosystem_week step and partitioned by `week`, so a rerun
+of a week replaces its rows."""
+
+
+def digest_ecosystem_schema() raises -> Schema:
+    return Schema.parse(DIGEST_ECOSYSTEM_SCHEMA)
+
+
+def digest_ecosystem_spec() raises -> PartitionSpec:
+    """By `week`, as the pipeline is partitioned."""
+    return _week_spec()
+
+
+comptime DIGEST_ISSUES_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"issue_id","required":true,"type":"string"},'
+    '{"id":3,"name":"created_at","required":true,"type":"timestamptz"},'
+    '{"id":4,"name":"title","required":true,"type":"string"},'
+    '{"id":5,"name":"summary","required":true,"type":"string"},'
+    '{"id":6,"name":"markdown","required":true,"type":"string"},'
+    '{"id":7,"name":"html","required":true,"type":"string"},'
+    '{"id":8,"name":"model","required":true,"type":"string"}]}'
+)
+"""One row per assembled issue of This Week in Mojo, appended by
+weekly_digest's draft_issue step: the modular section's draft and the
+ecosystem section, as Markdown (what an editor reads) and as the HTML the
+console serves at /weekly and in /weekly/feed.xml, which Kit turns into a
+draft broadcast. A week assembled again keeps its earlier rows; the newest
+`created_at` is the current one. `issue_id` is the draft's id; `summary`
+is the intro, the feed item's description."""
+
+
+def digest_issues_schema() raises -> Schema:
+    return Schema.parse(DIGEST_ISSUES_SCHEMA)
 
 
 def measures_schema() raises -> Schema:

@@ -23,6 +23,7 @@ from model import Library, Point
 from querymodel import QueryModel
 from search import url_encode
 from swap import Swap
+from weekly_issues import WeeklyIssue
 
 
 def _unlisted() -> List[String]:
@@ -35,6 +36,8 @@ def _unlisted() -> List[String]:
         "/llms-full.txt",
         "/sitemap.xml",
         "/robots.txt",
+        "/weekly/feed.xml",  # This Week in Mojo's RSS; /weekly names it
+        "/weekly/{week}",  # one issue; /weekly names the pattern
         "/.well-known/mcp-registry-auth",  # the MCP Registry's proof of the domain
         # The README badges; each repo's page has the Markdown (#241).
         "/badge/{owner}/{name}/used-by.svg",
@@ -95,6 +98,14 @@ def _cache() raises -> Cache:
     # and a rename (#181): the tables key it by that name.
     c.libs.append(_lib("acme/http", "HTTP for Mojo", ["web"], ["old-owner/mojo-http"]))
     c.moved["old-owner/mojo-http"] = "acme/http"
+    c.weekly.append(WeeklyIssue(
+        "2026-W50", 1_765_800_000_000_000, "This Week in Mojo: Dec 7 to Dec 13, 2026",
+        "Mojo gets a <faster> dict.", "<p>Mojo gets a faster dict.</p>\n<h2>Mojo</h2>\n<p>]]> stays text</p>\n",
+    ))
+    c.weekly.append(WeeklyIssue(
+        "2026-W49", 1_765_200_000_000_000, "This Week in Mojo: Nov 30 to Dec 6, 2026",
+        "A quiet week.", "<p>A quiet week.</p>\n",
+    ))
     for ref l in c.libs:
         c.lines.append(l.mojo_lines)
         c.files.append(l.mojo_files)
@@ -602,6 +613,37 @@ def test_incidental_repos() raises:
     var home = _body(_get(r, "/"))
     assert_true(">1 incidental Mojo repo</a>." in home)
     assert_true('"incidental_repos_left_out":1' in _body(_get(r, "/api/overview")))
+
+
+def test_weekly() raises:
+    var r = _router()
+    var archive = _get(r, "/weekly")
+    assert_equal(archive.status, 200)
+    var a = _body(archive)
+    assert_true("href='/weekly/2026-W50'" in a)
+    assert_true(a.find("2026-W50").or_else(-1) < a.find("2026-W49").or_else(-1))
+    assert_true("Mojo gets a &lt;faster&gt; dict." in a)
+    var one = _get(r, "/weekly/2026-W49")
+    assert_equal(one.status, 200)
+    assert_true("<p>A quiet week.</p>" in _body(one))
+    var missing = _get(r, "/weekly/2026-W01")
+    assert_equal(missing.status, 404)
+    assert_equal(missing.headers.get("Cache-Control"), "no-store")
+    var feed = _get(r, "/weekly/feed.xml")
+    assert_equal(feed.status, 200)
+    assert_equal(feed.headers.get("Content-Type"), "application/rss+xml; charset=utf-8")
+    var x = _body(feed)
+    assert_true(x.startswith('<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0"'))
+    assert_true('<guid isPermaLink="false">this-week-in-mojo-2026-W50</guid>' in x)
+    assert_true("<link>https://mojourney.dev/weekly/2026-W50</link>" in x)
+    assert_true("<description>Mojo gets a &lt;faster&gt; dict.</description>" in x)
+    # The HTML whole, a `]]>` in it split so the CDATA section holds.
+    assert_true("<content:encoded><![CDATA[<p>Mojo gets a faster dict.</p>" in x)
+    assert_true("<p>]]]]><![CDATA[> stays text</p>" in x)
+    # 1_765_800_000_000_000 us is Mon, 15 Dec 2025 12:00:00 UTC.
+    assert_true("<pubDate>Mon, 15 Dec 2025 12:00:00 +0000</pubDate>" in x)
+    var s = _body(_get(r, "/sitemap.xml"))
+    assert_true("<loc>https://mojourney.dev/weekly/2026-W50</loc>" in s)
 
 
 def main() raises:

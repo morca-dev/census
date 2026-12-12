@@ -467,22 +467,21 @@ def _section(title: String, bullets: List[Bullet], facts: List[Fact]) -> String:
     return out^
 
 
-def render(
-    week: String, start: Int64, draft_id: String, draft: Draft, facts: List[Fact]
-) -> String:
-    """The issue as Markdown: a title and a line saying it is a draft, the
-    intro, the Mojo and MAX sections with each bullet's links, and the
-    week's nightlies and releases, which come from the facts, not the
-    model."""
+def week_words(start: Int64) -> String:
+    """The week whose Monday 00:00 UTC is `start` (seconds), as words:
+    `Nov 30 to Dec 6, 2026`, or `Dec 28, 2026 to Jan 3, 2027` across a year."""
     var first = _iso_day(start * 1_000_000)
     var last = _iso_day((start + 6 * 86400) * 1_000_000)
-    var out = String(
-        "# This Week in Mojo: ", week, "\n\n",
-        "*", _day_words(first, first[byte=0:4] != last[byte=0:4]), " to ",
-        _day_words(last, True), ". Draft ", draft_id, ", written by ", MODEL,
-        " from ", len(facts), " facts and not yet edited or published.*\n\n",
-        draft.intro, "\n\n",
+    return String(
+        _day_words(first, first[byte=0:4] != last[byte=0:4]), " to ", _day_words(last, True)
     )
+
+
+def render_body(draft: Draft, facts: List[Fact]) -> String:
+    """The modular section as Markdown, as it is published: the intro, the
+    Mojo and MAX sections with each bullet's links, and the week's
+    nightlies and releases, which come from the facts, not the model."""
+    var out = String(draft.intro, "\n\n")
     out += _section("Mojo", draft.mojo, facts)
     out += _section("MAX", draft.max, facts)
     var nightlies = List[String]()
@@ -507,6 +506,19 @@ def render(
     if releases.byte_length() > 0:
         out += String("\nReleased: ", releases, ".\n")
     return out^
+
+
+def render(
+    week: String, start: Int64, draft_id: String, draft: Draft, facts: List[Fact]
+) -> String:
+    """The modular section as Markdown for review: a title and a line saying
+    it is a draft, then `render_body`."""
+    return String(
+        "# This Week in Mojo: ", week, "\n\n",
+        "*", week_words(start), ". Draft ", draft_id, ", written by ", MODEL,
+        " from ", len(facts), " facts and not yet edited or published.*\n\n",
+        render_body(draft, facts),
+    )
 
 
 @fieldwise_init
