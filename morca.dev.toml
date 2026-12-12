@@ -122,6 +122,16 @@ env = { DISTA_WORKER_SLOTS = "2" }
 # under it: 60 repositories here, 50 in the others.
 concurrency = { key = "mojo_repo_rows", limit = 1 }
 
+# This Week in Mojo, milestone 1 (pipelines/weekly_digest.mojo): off, so the
+# server neither registers nor schedules it; it is run by hand where the
+# drafts are reviewed (README, "This Week in Mojo"). To turn it on: store the
+# Claude API key as orca/anthropic-api-key, then remove `enabled`. A draft is
+# one request, about 30,000 tokens in and 3,000 out.
+[pipelines.weekly_digest]
+enabled = false
+memory_gb = "auto..2"
+secrets = { ANTHROPIC_API_KEY = "orca/anthropic-api-key" }
+
 [pipelines.ballast]
 # Learned (morca #269), the subject of the test: pipelines/ballast.mojo has
 # each day's peaks. Run by hand, e.g.

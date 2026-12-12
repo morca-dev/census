@@ -37,6 +37,8 @@ comptime LIVE_COMMITS = "mojo.live_commits"
 comptime LIVE_HEADS = "mojo.live_heads"
 comptime MEASURES = "mojo.measures"
 comptime REFRESHED = "mojo.refreshed"
+comptime DIGEST_MODULAR = "digest.modular"
+comptime DIGEST_DRAFTS = "digest.drafts"
 
 comptime EVENTS_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -568,6 +570,74 @@ by the step that measured it: `run` is morca's run number (0 for a run
 outside morca), `name` what was measured (`embed_texts_per_s`,
 `embed_model_load_s`), `value` in `unit`, `at` when. The How it works page
 shows the newest of each (`measures.latest_measures`)."""
+
+
+comptime DIGEST_MODULAR_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"fact_id","required":true,"type":"string"},'
+    '{"id":3,"name":"kind","required":true,"type":"string"},'
+    '{"id":4,"name":"product","required":true,"type":"string"},'
+    '{"id":5,"name":"area","required":false,"type":"string"},'
+    '{"id":6,"name":"at","required":false,"type":"timestamptz"},'
+    '{"id":7,"name":"sha","required":false,"type":"string"},'
+    '{"id":8,"name":"title","required":true,"type":"string"},'
+    '{"id":9,"name":"body","required":false,"type":"string"},'
+    '{"id":10,"name":"change","required":false,"type":"string"},'
+    '{"id":11,"name":"files","required":false,"type":"long"},'
+    '{"id":12,"name":"notes","required":false,"type":"boolean"},'
+    '{"id":13,"name":"url","required":false,"type":"string"}]}'
+)
+"""One row per fact of a week of modular/modular (`weekdigest.Fact`, which
+says what each column holds), written by weekly_digest's modular_week step
+and partitioned by `week` (`2026-W49`), so a rerun of a week replaces its
+rows."""
+
+comptime DIGEST_DRAFTS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"draft_id","required":true,"type":"string"},'
+    '{"id":3,"name":"created_at","required":true,"type":"timestamptz"},'
+    '{"id":4,"name":"status","required":true,"type":"string"},'
+    '{"id":5,"name":"model","required":true,"type":"string"},'
+    '{"id":6,"name":"prompt","required":true,"type":"string"},'
+    '{"id":7,"name":"raw","required":false,"type":"string"},'
+    '{"id":8,"name":"markdown","required":false,"type":"string"},'
+    '{"id":9,"name":"facts","required":true,"type":"long"},'
+    '{"id":10,"name":"bullets","required":true,"type":"long"},'
+    '{"id":11,"name":"dropped","required":true,"type":"long"},'
+    '{"id":12,"name":"input_tokens","required":true,"type":"long"},'
+    '{"id":13,"name":"output_tokens","required":true,"type":"long"},'
+    '{"id":14,"name":"calls","required":true,"type":"long"}]}'
+)
+"""One row per draft of a week's issue, appended by weekly_digest's
+draft_issue step, so a week drafted again keeps its earlier drafts and the
+newest `created_at` is the current one. `draft_id` is `<week>-<created_at
+in seconds>`; `status` is `ok`, or why there is no `markdown` (`no facts`);
+`prompt` is the request's system prompt and user message, and `raw` the
+model's JSON as it came back, both kept for audit; `facts` counts the
+facts sent, `bullets` the bullets kept and `dropped` those removed for
+citing no fact of the week; the tokens are summed over `calls` requests (2
+after a retry)."""
+
+
+def _week_spec() raises -> PartitionSpec:
+    return PartitionSpec(
+        0, [PartitionField.single(1, 1000, "week", parse_transform("identity"))]
+    )
+
+
+def digest_modular_schema() raises -> Schema:
+    return Schema.parse(DIGEST_MODULAR_SCHEMA)
+
+
+def digest_modular_spec() raises -> PartitionSpec:
+    """By `week`, as the pipeline is partitioned."""
+    return _week_spec()
+
+
+def digest_drafts_schema() raises -> Schema:
+    return Schema.parse(DIGEST_DRAFTS_SCHEMA)
 
 
 def measures_schema() raises -> Schema:
