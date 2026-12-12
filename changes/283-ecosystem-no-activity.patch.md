@@ -1,1 +1,0 @@
-- **This Week in Mojo without activity data**: a week mojo_activity hasn't reached leaves out the pushes, stars and releases rather than print zeros. (#283)

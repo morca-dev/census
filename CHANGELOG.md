@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.33.1 - 2026-12-12
+
+- **This Week in Mojo without activity data**: a week mojo_activity hasn't reached leaves out the pushes, stars and releases rather than print zeros. (#283)
+
 ## 1.33.0 - 2026-12-12
 
 - **This Week in Mojo publishes**: weekly_digest is on, adds an ecosystem section counted from the census, and the console serves the issues at /weekly and as an RSS feed for Kit, which makes each a draft broadcast. (#281)
