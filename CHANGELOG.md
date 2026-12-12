@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.32.0 - 2026-12-12
+
+- **This Week in Mojo, milestone 1:** a new weekly_digest pipeline drafts the modular repo section of the newsletter from modular/modular's commits and nightly changelogs, with Claude Sonnet 5.5, into `digest.modular`, `digest.drafts` and `weekly/<week>.md`; it is off in morca.toml and runs only by hand. (#277)
+
 ## 1.31.2 - 2026-12-07
 
 - **morca 0.50.2, iceberg 0.14.0, dista 0.9.0:** the census builds on the new releases; no pipeline uses their new features yet. (#275)
