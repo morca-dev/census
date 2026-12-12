@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.33.0 - 2026-12-12
+
+- **This Week in Mojo publishes**: weekly_digest is on, adds an ecosystem section counted from the census, and the console serves the issues at /weekly and as an RSS feed for Kit, which makes each a draft broadcast. (#281)
+
 ## 1.32.1 - 2026-12-12
 
 - **This Week in Mojo drafts with GLM 5.3 on Modular Cloud:** weekly_digest now asks `zai-org/glm-5.3` through Modular Cloud's OpenAI-style API instead of Claude Sonnet 5.5, with the secret `orca/modular-cloud-api-key` (`MODULAR_API_KEY`) in place of `orca/anthropic-api-key`, a 32,000-token ceiling, and a prompt that keeps a fact's conditions and its scope within a list; the pipeline is still off in morca.toml. (#279)

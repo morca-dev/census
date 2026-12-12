@@ -1,1 +1,0 @@
-- **This Week in Mojo publishes**: weekly_digest is on, adds an ecosystem section counted from the census, and the console serves the issues at /weekly and as an RSS feed for Kit, which makes each a draft broadcast. (#281)
