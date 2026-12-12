@@ -223,17 +223,19 @@ convention and DGX Spark speedup. W49's `PascalCase` type parameters,
 `Gemma3ForCausalLM_ModuleV3` in some cases. The W46 `PipelineArgs` bullet
 now names the benchmark and cascade CLIs.
 
-**Still wrong or weak:**
-- W46: the Layout fact now carries only the real change (`layout.tile_layout`
-  → `layout.layout`), and the bullet's second sentence says so. But its first
-  sentence still repeats the long-standing removal. An editor should cut that
-  sentence.
-- W47: "`Ordering` is an example of a type that only gets the new spellings"
-  is unclear. The changelog gives both `Ordering` and `FastMathFlag`
-  `snake_case` members with deprecated aliases.
-- W48 calls the `Level`/`TestResult` renames code that "needs updating".
-  The uppercase names remain as deprecated aliases, so only `case` patterns
-  and printed names change.
+**Corrected by hand** after the revision (the drafts' header lines say so):
+- W46: removed the MAX Layout bullet. The source tree already had
+  `layout/layout.mojo` before the week, and there was no
+  `layout/tile_layout.mojo` at either end of it, so the week's edit to that
+  entry only corrected a module name in the changelog text. Nothing changed
+  for users.
+- W47: replaced the unclear sentence about `Ordering`. Both `Ordering` and
+  `FastMathFlag` get `snake_case` members with deprecated aliases, and only
+  `FastMathFlag`'s match patterns, `String()` and `repr()` change.
+- W48: the `Level`/`TestResult` bullet now says that the uppercase names
+  remain as deprecated aliases, so existing code keeps compiling.
+
+**Still to watch:**
 - The two weeks' snake_case bullets (W47, W48) overlap with W49's grouped
   rename bullet. That is right for weekly issues, but an editor combining
   weeks should merge them.
