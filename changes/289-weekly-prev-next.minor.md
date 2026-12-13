@@ -1,0 +1,1 @@
+- **Weekly issues link to each other**: each issue page ends with links to the older and newer issues, and the archive puts a heading over each year once there is more than one. (#289)
