@@ -122,7 +122,7 @@ env = { DISTA_WORKER_SLOTS = "2" }
 # under it: 60 repositories here, 50 in the others.
 concurrency = { key = "mojo_repo_rows", limit = 1 }
 
-# This Week in Mojo (pipelines/weekly_digest.mojo): Mondays at 07:00 Pacific,
+# This Week in Mojo (pipelines/weekly_digest.mojo): Mondays at 04:30 Pacific,
 # for the week that ended. A draft is one request to GLM 5.3 on Modular
 # Cloud, about 12,000 to 23,000 tokens in and 6,000 to 17,000 out, most of
 # them reasoning (5 to 11 cents). ecosystem_week reads mojo.repos and
@@ -137,3 +137,9 @@ secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key" }
 #   docker exec scheduler morca backfill ballast 2011-01-01..2011-01-22
 memory_gb = "auto"
 cpus = "auto"
+
+# Off here: the dev stack's mojo_activity is paused, so it would alert every
+# day, and the alerts are about production.
+[pipelines.activity_watch]
+enabled = false
+memory_gb = "auto..1"

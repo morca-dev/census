@@ -1,0 +1,2 @@
+- **This Week in Mojo at 04:30 Pacific**: weekly_digest runs on Mondays at 04:30 Pacific instead of 07:00, so the issue is up by about 05:05. (#285)
+- **activity_watch**: a new daily pipeline (production only) that fails, and so sends the ntfy run-failed alert, every morning that mojo.activity's newest day is more than two days old. (#285)
