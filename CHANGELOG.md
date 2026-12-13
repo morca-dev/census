@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.36.0 - 2026-12-13
+
+- **Weekly issues link to each other**: each issue page ends with links to the older and newer issues, and the archive puts a heading over each year once there is more than one. (#289)
+
 ## 1.35.0 - 2026-12-13
 
 - **morca-mojo 0.51.0**: alerts name a likely cause (an S3 bucket, a host, the network or memory), how widespread it is, and for a bucket what it answers now. (#287)
