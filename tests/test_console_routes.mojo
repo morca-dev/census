@@ -24,6 +24,7 @@ from querymodel import QueryModel
 from search import url_encode
 from swap import Swap
 from weekly_issues import WeeklyIssue
+from console_weekly import archive_body, issue_body
 
 
 def _unlisted() -> List[String]:
@@ -626,6 +627,14 @@ def test_weekly() raises:
     var one = _get(r, "/weekly/2026-W49")
     assert_equal(one.status, 200)
     assert_true("<p>A quiet week.</p>" in _body(one))
+    # The oldest issue links to the newer one only; the newest to the older.
+    assert_true("rel=next href='/weekly/2026-W50'>Dec 7 to Dec 13, 2026 →</a>" in _body(one))
+    assert_false("rel=prev" in _body(one))
+    var newest = _body(_get(r, "/weekly/2026-W50"))
+    assert_true("rel=prev href='/weekly/2026-W49'>← Nov 30 to Dec 6, 2026</a>" in newest)
+    assert_false("rel=next" in newest)
+    # One year: no year heading.
+    assert_false("<h2>2026</h2>" in a)
     # Kit's sign-up form, on the archive and on each issue.
     comptime KIT = "<form method=post action='https://app.kit.com/forms/10325499/subscriptions'>"
     assert_true(KIT in a)
@@ -651,6 +660,24 @@ def test_weekly() raises:
     var s = _body(_get(r, "/sitemap.xml"))
     assert_true("<loc>https://mojourney.dev/weekly/2026-W50</loc>" in s)
 
+
+
+def test_weekly_years() raises:
+    var issues: List[WeeklyIssue] = [
+        WeeklyIssue("2027-W01", 0, "This Week in Mojo: Dec 28 to Jan 3, 2027", "a", ""),
+        WeeklyIssue("2026-W52", 0, "This Week in Mojo: Dec 21 to Dec 27, 2026", "b", ""),
+        WeeklyIssue("2026-W51", 0, "This Week in Mojo: Dec 14 to Dec 20, 2026", "c", ""),
+    ]
+    var a = archive_body(issues)
+    var y27 = a.find("<h2>2027</h2>").or_else(-1)
+    var y26 = a.find("<h2>2026</h2>").or_else(-1)
+    assert_true(y27 >= 0 and y26 > y27)
+    assert_true(a.find("2026-W52").or_else(-1) > y26)
+    assert_equal(a.count("<ul>"), 2)
+    assert_equal(a.count("</ul>"), 2)
+    var middle = issue_body(issues, 1)
+    assert_true("rel=prev href='/weekly/2026-W51'" in middle)
+    assert_true("rel=next href='/weekly/2027-W01'" in middle)
 
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()
