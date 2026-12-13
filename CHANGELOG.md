@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.35.0 - 2026-12-13
+
+- **morca-mojo 0.51.0**: alerts name a likely cause (an S3 bucket, a host, the network or memory), how widespread it is, and for a bucket what it answers now. (#287)
+
 ## 1.34.0 - 2026-12-13
 
 - **This Week in Mojo at 04:30 Pacific**: weekly_digest runs on Mondays at 04:30 Pacific instead of 07:00, so the issue is up by about 05:05. (#285)
