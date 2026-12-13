@@ -247,8 +247,9 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
 - **`pipelines/weekly_digest.mojo`**: weekly partitions (morca `Weekly`,
   ISO weeks from 2026-W46), This Week in Mojo: the modular repo section,
   drafted by a model, and the ecosystem section, counted from the census,
-  assembled into an issue that the console publishes for review and Kit
-  makes into a draft broadcast. `modular_week` reads the week's first-parent commits
+  assembled into an issue that the console publishes for review and
+  `kit_broadcast` makes into a draft broadcast in Kit (`src/kit.mojo`), at
+  most one per week (`digest.broadcasts`). `modular_week` reads the week's first-parent commits
   of modular/modular from a clone without file contents
   (`src/modularweek.mojo`) and writes them to `digest.modular` as facts: each
   commit under `Mojo/` or `max/` with its product and area (from the paths it
@@ -391,13 +392,18 @@ once the download is under way.
 On the server, weekly_digest runs on Mondays at 04:30 Pacific for the week
 that ended, so the issue is on the site by about 05:05. Each issue is served at `/weekly/<week>` and in the RSS feed
 `/weekly/feed.xml` (one item per week, the newest issue of it, its HTML in
-`content:encoded`). The newsletter is Kit's RSS feature reading that feed:
-in Kit, an RSS feed of `https://mojourney.dev/weekly/feed.xml`, one email
-per item, with "Send automatically" off, so each issue waits as a draft
-broadcast to be edited and sent from Kit; its email template puts
-`{{ post.content }}` where the issue goes. An edit made in Kit doesn't
-come back to the site. A week run again adds a newer issue, which replaces
-the old one on the site but, as the item's guid stays the week, not in Kit.
+`content:encoded`). The newsletter is sent from Kit (kit.com), on its free
+plan: the run's last step, `kit_broadcast`, makes the issue of the week that
+just ended a draft broadcast through Kit's API (`KIT_API_KEY`, the
+`orca/kit-api-key` secret, production only), to all subscribers, not sent,
+and an editor reviews it and sends it from Kit. Each week gets one draft at
+most: the step makes none for a week that has a row in `digest.broadcasts`
+or a broadcast in Kit with the issue's subject (which it then records), and
+none for weeks older than the last one, so a backfill makes none. An edit
+made in Kit doesn't come back to the site, and a week run again adds a newer
+issue to the site but leaves Kit's draft as it was. To redo a week's draft,
+delete it in Kit and the week's row in `digest.broadcasts`, then run the
+week again.
 
 By hand, weekly_digest drafts one or more weeks. It needs a Modular Cloud API key (console.modular.com); the clone of modular/modular (about
 100 MB without file contents) is kept in `WEEKLY_WORKDIR` and only fetched

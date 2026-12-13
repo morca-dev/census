@@ -660,6 +660,26 @@ def modular_chat(body: String, timeout_ms: Int = 600_000) raises -> Reply:
     return Reply(resp.status, resp.text(), -1, _header_int(resp, "retry-after"), -1)
 
 
+def kit(method: String, path: String, body: String = "") raises -> Reply:
+    """`method` on Kit's API v4 (`https://api.kit.com/v4<path>`) with
+    `KIT_API_KEY` (morca gives runs the secret), raising without it; any
+    status comes back as a `Reply`. `KIT_API_URL` replaces the host, for a
+    test's local server."""
+    var key = getenv("KIT_API_KEY")
+    if not key:
+        raise Error("KIT_API_KEY is not set")
+    var c = _client(30_000, 60_000)
+    var url = String(getenv("KIT_API_URL", "https://api.kit.com").rstrip("/"), "/v4", path)
+    var req = Request(method=method, url=url, body=List[UInt8](body.as_bytes()))
+    req.headers.set("User-Agent", USER_AGENT)
+    req.headers.set("Accept", "application/json")
+    if body:
+        req.headers.set("Content-Type", "application/json")
+    req.headers.set("X-Kit-Api-Key", key)
+    var resp = c.send(req)
+    return Reply(resp.status, resp.text(), -1, _header_int(resp, "retry-after"), -1)
+
+
 def raw_file(repo: String, branch: String, file: String) raises -> String:
     """A file from raw.githubusercontent.com, or "" if it isn't there. These
     requests are not part of the REST API's rate limit and send no token."""

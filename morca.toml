@@ -179,10 +179,12 @@ concurrency = { key = "mojo_repo_rows", limit = 1 }
 # for the week that ended. A draft is one request to GLM 5.3 on Modular
 # Cloud, about 12,000 to 23,000 tokens in and 6,000 to 17,000 out, most of
 # them reasoning (5 to 11 cents). ecosystem_week reads mojo.repos and
-# mojo.commits whole, as the console does, hence the 4 GB.
+# mojo.commits whole, as the console does, hence the 4 GB. Its last step
+# makes the issue a draft broadcast in Kit with KIT_API_KEY (production
+# only: the dev stack has no Kit key, and the step does nothing there).
 [pipelines.weekly_digest]
 memory_gb = "auto..4"
-secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key" }
+secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key", KIT_API_KEY = "orca/kit-api-key" }
 
 # Checks every morning (05:15 Pacific) that mojo_activity is keeping up,
 # and fails when mojo.activity's newest day is more than two days old, so
