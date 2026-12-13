@@ -17,9 +17,11 @@ from console_layout import EDGE_CACHE, SITE_URL, _empty, _page
 comptime FEED_ITEMS = 20
 """How many issues the feed holds, newest first."""
 comptime FEED_PATH = "/weekly/feed.xml"
-comptime KIT_FORM = "019f40afb4"
-"""The Kit form the newsletter's sign-up is (this-week-in-mojo.kit.com): its
-embed script draws the form where it stands. Public, not a secret."""
+comptime KIT_FORM = "10325499"
+"""The Kit form behind the newsletter's sign-up (this-week-in-mojo.kit.com).
+The page posts to it directly, as a plain HTML form styled like the site,
+rather than through Kit's embed script and styles; Kit then sends the
+confirmation email. Public, not a secret."""
 comptime ARCHIVE = 0
 comptime ONE = 1
 comptime FEED = 2
@@ -88,12 +90,15 @@ def feed_xml(issues: List[WeeklyIssue]) -> String:
 
 
 def signup_form() -> String:
-    """The newsletter's sign-up: Kit's inline form, drawn by its script."""
+    """The newsletter's sign-up: an email box posting to `KIT_FORM`."""
     return String(
         "<div class=signup><h2>Get it by email</h2>",
-        "<p class=mute>Every Monday morning, free. Unsubscribe from any issue.</p>",
-        "<script async data-uid=\"", KIT_FORM, "\" src=\"https://this-week-in-mojo.kit.com/",
-        KIT_FORM, "/index.js\"></script></div>",
+        "<p class=mute>Every Monday morning, free. Kit sends a confirmation email first;",
+        " unsubscribe from any issue.</p>",
+        "<form method=post action='https://app.kit.com/forms/", KIT_FORM, "/subscriptions'>",
+        "<input type=email name=email_address required placeholder='you@example.com'",
+        " aria-label='Email address' autocomplete=email>",
+        "<button type=submit>Subscribe</button></form></div>",
     )
 
 
