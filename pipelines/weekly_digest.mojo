@@ -5,8 +5,9 @@ modular/modular, drafted by GLM 5.3 on Modular Cloud from the week's facts
 census sees (new libraries, rising ones, releases, Mojo version moves),
 counted from its tables with no model (`digest.ecosystem`). The assembled
 issue goes to `digest.issues`, which the console serves at /weekly and in
-/weekly/feed.xml; Kit reads that feed and makes each new issue a draft
-broadcast, so nothing is sent until someone sends it from Kit. Weekly
+/weekly/feed.xml. The newest week's issue is then made a draft broadcast
+in Kit, at most one per week (`digest.broadcasts`), so nothing is sent
+until someone sends it from Kit. Weekly
 partitions (ISO weeks, Monday to Sunday UTC) from 2026-W46, scheduled for
 Mondays at 04:30 Pacific for the week that just ended, so the issue is
 on the site by about 05:05; a past week is redone by hand, which adds a
@@ -47,6 +48,17 @@ also assembled with the week's ecosystem section into an issue, as
 Markdown and HTML, appended to `digest.issues`. A week without facts gets
 a row saying so, no file and no issue; a week whose two requests gave no
 draft fails the step.
+
+`kit_broadcast` runs once per run, after `draft_issue`, and only for a
+week of the run that ended in the last seven days: on the Monday run, the
+week that just ended; a backfill of older weeks makes no broadcast. With
+`KIT_API_KEY` (production only; without it the step logs and does
+nothing) it makes the week's newest issue a draft broadcast in Kit
+(`kit`), unless the week already has one: a row in `digest.broadcasts`, or
+a broadcast in Kit with the issue's subject, which it then records. So a
+week redone by hand keeps the draft Kit has, and a week whose draft was
+deleted in Kit gets no other until its row is deleted too. Nothing is
+sent: an editor reviews the draft and sends it from Kit.
 """
 
 from std.os import getenv, setenv
@@ -58,12 +70,15 @@ from morca.tables import BatchBuilder, append, ensure_table, scan, table
 
 from cols import bool_at, col, i64_at, str_at
 from command import make_dirs
+from fetch import kit
 from draft import MODEL, draft_week, render, render_body
 from ecosystem import EcoFact, ecosystem_markdown, week_facts
 from issue import issue_markdown, issue_title, markdown_html
+from kit import broadcast_body, broadcast_id, find_subject, kit_error
 from lake import (
     ACTIVITY,
     COMMITS,
+    DIGEST_BROADCASTS,
     DIGEST_DRAFTS,
     DIGEST_ECOSYSTEM,
     DIGEST_ISSUES,
@@ -74,6 +89,7 @@ from lake import (
     REPOS,
     add_str_or_null,
     add_ts_or_null,
+    digest_broadcasts_schema,
     digest_drafts_schema,
     digest_ecosystem_schema,
     digest_ecosystem_spec,
@@ -337,6 +353,131 @@ def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
     return drafted
 
 
+def _url_part(s: String) -> String:
+    """`s` percent-encoded for a query string (Kit's cursors are base64)."""
+    comptime HEX = "0123456789ABCDEF"
+    var out = String()
+    for byte in s.as_bytes():
+        var c = Int(byte)
+        if (
+            (c >= ord("A") and c <= ord("Z"))
+            or (c >= ord("a") and c <= ord("z"))
+            or (c >= ord("0") and c <= ord("9"))
+            or c == ord("-")
+            or c == ord("_")
+            or c == ord(".")
+            or c == ord("~")
+        ):
+            out += chr(c)
+        else:
+            out += String("%", HEX[byte = Int(c >> 4)], HEX[byte = Int(c & 0xF)])
+    return out^
+
+
+def _record(
+    mut ctx: Ctx, week: String, issue_id: String, id: Int64, subject: String, how: String
+) raises:
+    """Appends the week's row to `digest.broadcasts`."""
+    var t = ensure_table(ctx, DIGEST_BROADCASTS, digest_broadcasts_schema())
+    var b = BatchBuilder(digest_broadcasts_schema())
+    var c = b.roots.copy()
+    b.add_str(c[0], week)
+    b.add_str(c[1], issue_id)
+    b.add_int(c[2], id)
+    b.add_int(c[3], now() * 1_000_000)
+    b.add_str(c[4], subject)
+    b.add_str(c[5], how)
+    _ = append(ctx, t, [b^.build()])
+
+
+def kit_broadcast(mut ctx: Ctx, drafted: Int) raises -> Int:
+    """Makes the newest issue of the run's week that ended in the last seven
+    days a draft broadcast in Kit, unless that week has one; returns how
+    many it made (0 or 1)."""
+    var at = now()
+    var week = String()
+    for k in ctx.partitions.split(","):
+        var start = week_start(Week.parse(k))
+        if start + 7 * 86400 <= at and at < start + 14 * 86400:
+            week = String(k)
+    if not week:
+        ctx.log(String(
+            "no week of the run (", ctx.partitions, ") ended in the last 7 days: no broadcast"
+        ))
+        return 0
+    if not getenv("KIT_API_KEY"):
+        ctx.log(String(week, ": KIT_API_KEY is not set, no broadcast"))
+        return 0
+    var tb = ensure_table(ctx, DIGEST_BROADCASTS, digest_broadcasts_schema())
+    if tb.metadata.has_current_snapshot:
+        for b in scan(ctx, tb).to_batches():
+            var iw = col(b, "week")
+            var iid = col(b, "broadcast_id")
+            for r in range(b.num_rows):
+                if str_at(b.column(iw), r) == week:
+                    ctx.log(String(
+                        week, ": already has broadcast ", i64_at(b.column(iid), r),
+                        " in Kit (digest.broadcasts), no other",
+                    ))
+                    return 0
+    # The week's newest issue.
+    var issue_id = String()
+    var created = Int64(0)
+    var subject = String()
+    var summary = String()
+    var html = String()
+    var ti = table(ctx, DIGEST_ISSUES)
+    if ti.metadata.has_current_snapshot:
+        for b in scan(ctx, ti).to_batches():
+            var iw = col(b, "week")
+            var iid = col(b, "issue_id")
+            var iat = col(b, "created_at")
+            var ititle = col(b, "title")
+            var isum = col(b, "summary")
+            var ihtml = col(b, "html")
+            for r in range(b.num_rows):
+                var c = i64_at(b.column(iat), r)
+                if str_at(b.column(iw), r) == week and c > created:
+                    created = c
+                    issue_id = str_at(b.column(iid), r)
+                    subject = str_at(b.column(ititle), r)
+                    summary = str_at(b.column(isum), r)
+                    html = str_at(b.column(ihtml), r)
+    if not issue_id:
+        ctx.log(String(week, ": no issue in digest.issues, no broadcast"))
+        return 0
+    # Kit's own list, for a broadcast made by an attempt that failed before
+    # recording it (a rerun reads digest.broadcasts as that attempt did).
+    var cursor = String()
+    for _ in range(100):
+        var path = String("/broadcasts?per_page=500")
+        if cursor:
+            path += String("&after=", _url_part(cursor))
+        var r = kit("GET", path)
+        if r.status != 200:
+            raise Error(week, ": listing broadcasts: ", kit_error(r.status, r.body))
+        var page = find_subject(r.body, subject)
+        if page.found > 0:
+            ctx.log(String(
+                week, ": Kit already has broadcast ", page.found, " (",
+                page.status, ") titled \"", subject, "\", recorded it, no other",
+            ))
+            _record(ctx, week, issue_id, page.found, subject, "found")
+            return 0
+        if not page.next:
+            break
+        cursor = page.next.copy()
+    var r = kit("POST", "/broadcasts", broadcast_body(week, issue_id, subject, summary, html))
+    if r.status != 201 and r.status != 200:
+        raise Error(week, ": creating the broadcast: ", kit_error(r.status, r.body))
+    var id = broadcast_id(r.body)
+    _record(ctx, week, issue_id, id, subject, "created")
+    ctx.log(String(
+        week, ": draft broadcast ", id, " in Kit from issue ", issue_id,
+        " (\"", subject, "\"); review and send it from Kit",
+    ))
+    return 1
+
 # `Mapped`: once per week of the run. `replaces=`: a rerun of a week
 # rewrites its rows (the table is partitioned by `week`) rather than adding
 # them again. The clone is made by the step itself, not a dista task: one
@@ -379,6 +520,20 @@ comptime DraftIssue = Step[
     reads=[DIGEST_MODULAR, DIGEST_ECOSYSTEM],
     writes=[DIGEST_DRAFTS, DIGEST_ISSUES],
 ]
+# `Gather` after `Gather`: once per run, after the issues are written; it
+# finds its week in the run's partitions. `retries=0`: a request that may
+# have made a broadcast isn't simply repeated (a rerun looks in Kit first).
+comptime KitBroadcast = Step[
+    "kit_broadcast",
+    Int,
+    Int,
+    kit_broadcast,
+    Gather,
+    after=DraftIssue,
+    retries=0,
+    reads=[DIGEST_ISSUES, DIGEST_BROADCASTS],
+    writes=[DIGEST_BROADCASTS],
+]
 # Mondays at 04:30 Pacific, for the week that ended on Sunday; the console
 # looks at the tables every 30 minutes, so the issue is up by about 05:05
 # (`fire=Previous`, the default, spelled out); `catchup=False` so a missed
@@ -388,6 +543,7 @@ comptime WeeklyDigest = Pipeline[
     ModularWeekStep,
     EcosystemWeekStep,
     DraftIssue,
+    KitBroadcast,
     partitions=Weekly["2026-W46"],
     schedule=Cron["30 4 * * 1", "America/Los_Angeles"],
     fire=Previous,

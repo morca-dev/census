@@ -41,6 +41,7 @@ comptime DIGEST_MODULAR = "digest.modular"
 comptime DIGEST_DRAFTS = "digest.drafts"
 comptime DIGEST_ECOSYSTEM = "digest.ecosystem"
 comptime DIGEST_ISSUES = "digest.issues"
+comptime DIGEST_BROADCASTS = "digest.broadcasts"
 
 comptime EVENTS_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -683,14 +684,35 @@ comptime DIGEST_ISSUES_SCHEMA = (
 """One row per assembled issue of This Week in Mojo, appended by
 weekly_digest's draft_issue step: the modular section's draft and the
 ecosystem section, as Markdown (what an editor reads) and as the HTML the
-console serves at /weekly and in /weekly/feed.xml, which Kit turns into a
-draft broadcast. A week assembled again keeps its earlier rows; the newest
+console serves at /weekly and in /weekly/feed.xml; weekly_digest's
+kit_broadcast step makes the week's newest one a draft broadcast in Kit
+(`digest.broadcasts`). A week assembled again keeps its earlier rows; the newest
 `created_at` is the current one. `issue_id` is the draft's id; `summary`
 is the intro, the feed item's description."""
 
 
 def digest_issues_schema() raises -> Schema:
     return Schema.parse(DIGEST_ISSUES_SCHEMA)
+
+
+comptime DIGEST_BROADCASTS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"issue_id","required":true,"type":"string"},'
+    '{"id":3,"name":"broadcast_id","required":true,"type":"long"},'
+    '{"id":4,"name":"created_at","required":true,"type":"timestamptz"},'
+    '{"id":5,"name":"subject","required":true,"type":"string"},'
+    '{"id":6,"name":"how","required":true,"type":"string"}]}'
+)
+"""One row per week that has a draft broadcast in Kit, appended by
+weekly_digest's kit_broadcast step, which makes none for a week that has
+a row: at most one broadcast per week. `issue_id` is the issue it was made
+from (`digest.issues`), `broadcast_id` Kit's id, and `how` is `created`,
+or `found` when Kit already had a broadcast with the issue's subject."""
+
+
+def digest_broadcasts_schema() raises -> Schema:
+    return Schema.parse(DIGEST_BROADCASTS_SCHEMA)
 
 
 def measures_schema() raises -> Schema:
