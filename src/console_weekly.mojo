@@ -1,5 +1,6 @@
 """This Week in Mojo on the console: `/weekly` lists the issues, newest
-first, `/weekly/<week>` shows one, and `/weekly/feed.xml` is the RSS feed
+first (under a heading per year once they span more than one),
+`/weekly/<week>` shows one with links to the issues either side, and `/weekly/feed.xml` is the RSS feed
 Kit reads to make each new issue a draft broadcast. The issues are the
 cache's (`weekly_issues.read_issues`), read when it rebuilds, which a new
 snapshot of `digest.issues` sets off (`model.read_sources`).
@@ -120,8 +121,19 @@ def archive_body(issues: List[WeeklyIssue]) -> String:
     if len(issues) == 0:
         h += "<p>No issue yet.</p>"
     else:
-        h += "<ul>"
+        # A heading per year, once the issues span more than one.
+        var years = _year(issues[0].week) != _year(issues[len(issues) - 1].week)
+        var year = String()
         for ref w in issues:
+            if years and _year(w.week) != year:
+                if year:
+                    h += "</ul>"
+                year = _year(w.week)
+                h.write("<h2>", year, "</h2>")
+                h += "<ul>"
+            elif not year:
+                year = _year(w.week)
+                h += "<ul>"
             h.write(
                 "<li><a href='/weekly/", w.week, "'>", html_escape(w.title), "</a><br><span class=mute>",
                 html_escape(w.summary), "</span></li>",
@@ -131,11 +143,48 @@ def archive_body(issues: List[WeeklyIssue]) -> String:
     return h^
 
 
-def issue_body(w: WeeklyIssue) -> String:
+def _year(week: String) -> String:
+    """`2026` of `2026-W49`."""
+    return String(week[byte=:4])
+
+
+def _dates(title: String) -> String:
+    """`Nov 30 to Dec 6, 2026` of an issue's title, for a link to it."""
+    comptime PREFIX = "This Week in Mojo: "
+    if title.startswith(PREFIX):
+        return String(title[byte = PREFIX.byte_length() :])
+    return title
+
+
+def _issue_nav(issues: List[WeeklyIssue], i: Int) -> String:
+    """Links to the issue before and after `issues[i]` (newest first)."""
+    if len(issues) < 2:
+        return String()
+    var h = String("<nav class=issue-nav aria-label='Other issues'>")
+    if i + 1 < len(issues):
+        ref older = issues[i + 1]
+        h.write(
+            "<a class=older rel=prev href='/weekly/", older.week, "'>← ", html_escape(_dates(older.title)), "</a>",
+        )
+    else:
+        h += "<span></span>"
+    if i > 0:
+        ref newer = issues[i - 1]
+        h.write(
+            "<a class=newer rel=next href='/weekly/", newer.week, "'>", html_escape(_dates(newer.title)), " →</a>",
+        )
+    h += "</nav>"
+    return h^
+
+
+def issue_body(issues: List[WeeklyIssue], i: Int) -> String:
+    """`issues[i]` (newest first), with links to the issues either side."""
+    ref w = issues[i]
     return String(
         "<div class=prose><p class=mute><a href='/weekly'>This Week in Mojo</a> · ", w.week, "</p>",
         "<h1>", html_escape(w.title), "</h1>",
         w.html,
+        _issue_nav(issues, i),
         signup_form(),
         _feed_link(),
         "</div>",
@@ -153,9 +202,10 @@ def weekly_page(req: Request, c: Cache) raises -> Response:
 def weekly_issue_page(req: Request, c: Cache) raises -> Response:
     """`/weekly/<week>`, or a 404."""
     var week = String(req.param("week"))
-    for ref w in c.weekly:
+    for i in range(len(c.weekly)):
+        ref w = c.weekly[i]
         if w.week == week:
-            return _page(String(w.title), issue_body(w), "weekly", description=w.summary)
+            return _page(String(w.title), issue_body(c.weekly, i), "weekly", description=w.summary)
     var resp = _page("Not found", _empty("No such issue", "There is no issue of This Week in Mojo for that week."), "weekly")
     resp.status = 404
     resp.reason = "Not Found"
