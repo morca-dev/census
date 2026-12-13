@@ -267,7 +267,7 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   the Mojo versions repositories moved to (`src/ecosystem.mojo`), as the
   console counts them, into `digest.ecosystem`; `draft_issue` puts the two
   sections together as Markdown and HTML (`src/issue.mojo`) in
-  `digest.issues`. Scheduled for Mondays at 07:00 Pacific ("This Week in
+  `digest.issues`. Scheduled for Mondays at 04:30 Pacific ("This Week in
   Mojo" below). `tests/test_weekdigest.mojo`, `tests/test_draft.mojo` and
   `tests/test_issue.mojo` test it without git or the network.
 - **`bin/console.mojo`**: an overview (`/`: repos, commits and lines of
@@ -388,8 +388,8 @@ once the download is under way.
 
 ### This Week in Mojo
 
-On the server, weekly_digest runs on Mondays at 07:00 Pacific for the week
-that ended. Each issue is served at `/weekly/<week>` and in the RSS feed
+On the server, weekly_digest runs on Mondays at 04:30 Pacific for the week
+that ended, so the issue is on the site by about 05:05. Each issue is served at `/weekly/<week>` and in the RSS feed
 `/weekly/feed.xml` (one item per week, the newest issue of it, its HTML in
 `content:encoded`). The newsletter is Kit's RSS feature reading that feed:
 in Kit, an RSS feed of `https://mojourney.dev/weekly/feed.xml`, one email

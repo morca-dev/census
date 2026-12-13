@@ -626,6 +626,12 @@ def test_weekly() raises:
     var one = _get(r, "/weekly/2026-W49")
     assert_equal(one.status, 200)
     assert_true("<p>A quiet week.</p>" in _body(one))
+    # Kit's sign-up form, on the archive and on each issue.
+    comptime KIT = "<form method=post action='https://app.kit.com/forms/10325499/subscriptions'>"
+    assert_true(KIT in a)
+    assert_true(KIT in _body(one))
+    assert_true("name=email_address" in a)
+    assert_false("kit.com/019f40afb4" in a)
     var missing = _get(r, "/weekly/2026-W01")
     assert_equal(missing.status, 404)
     assert_equal(missing.headers.get("Cache-Control"), "no-store")

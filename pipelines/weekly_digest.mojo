@@ -8,8 +8,9 @@ issue goes to `digest.issues`, which the console serves at /weekly and in
 /weekly/feed.xml; Kit reads that feed and makes each new issue a draft
 broadcast, so nothing is sent until someone sends it from Kit. Weekly
 partitions (ISO weeks, Monday to Sunday UTC) from 2026-W46, scheduled for
-Mondays at 07:00 Pacific for the week that just ended; a past week is
-redone by hand, which adds a newer issue for it.
+Mondays at 04:30 Pacific for the week that just ended, so the issue is
+on the site by about 05:05; a past week is redone by hand, which adds a
+newer issue for it.
 
 By hand, for a range of weeks:
 
@@ -378,7 +379,8 @@ comptime DraftIssue = Step[
     reads=[DIGEST_MODULAR, DIGEST_ECOSYSTEM],
     writes=[DIGEST_DRAFTS, DIGEST_ISSUES],
 ]
-# Mondays at 07:00 Pacific, for the week that ended on Sunday
+# Mondays at 04:30 Pacific, for the week that ended on Sunday; the console
+# looks at the tables every 30 minutes, so the issue is up by about 05:05
 # (`fire=Previous`, the default, spelled out); `catchup=False` so a missed
 # Monday doesn't pile up drafts.
 comptime WeeklyDigest = Pipeline[
@@ -387,7 +389,7 @@ comptime WeeklyDigest = Pipeline[
     EcosystemWeekStep,
     DraftIssue,
     partitions=Weekly["2026-W46"],
-    schedule=Cron["0 7 * * 1", "America/Los_Angeles"],
+    schedule=Cron["30 4 * * 1", "America/Los_Angeles"],
     fire=Previous,
     catchup=False,
 ]

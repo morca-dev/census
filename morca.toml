@@ -175,7 +175,7 @@ env = { DISTA_WORKER_SLOTS = "2" }
 # under it: 60 repositories here, 50 in the others.
 concurrency = { key = "mojo_repo_rows", limit = 1 }
 
-# This Week in Mojo (pipelines/weekly_digest.mojo): Mondays at 07:00 Pacific,
+# This Week in Mojo (pipelines/weekly_digest.mojo): Mondays at 04:30 Pacific,
 # for the week that ended. A draft is one request to GLM 5.3 on Modular
 # Cloud, about 12,000 to 23,000 tokens in and 6,000 to 17,000 out, most of
 # them reasoning (5 to 11 cents). ecosystem_week reads mojo.repos and
@@ -183,3 +183,10 @@ concurrency = { key = "mojo_repo_rows", limit = 1 }
 [pipelines.weekly_digest]
 memory_gb = "auto..4"
 secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key" }
+
+# Checks every morning (05:15 Pacific) that mojo_activity is keeping up,
+# and fails when mojo.activity's newest day is more than two days old, so
+# the run-failed alert reaches the phone through ntfy once a day while it
+# is behind (pipelines/activity_watch.mojo). It reads one column.
+[pipelines.activity_watch]
+memory_gb = "auto..1"

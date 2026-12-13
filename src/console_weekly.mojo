@@ -17,6 +17,11 @@ from console_layout import EDGE_CACHE, SITE_URL, _empty, _page
 comptime FEED_ITEMS = 20
 """How many issues the feed holds, newest first."""
 comptime FEED_PATH = "/weekly/feed.xml"
+comptime KIT_FORM = "10325499"
+"""The Kit form behind the newsletter's sign-up (this-week-in-mojo.kit.com).
+The page posts to it directly, as a plain HTML form styled like the site,
+rather than through Kit's embed script and styles; Kit then sends the
+confirmation email. Public, not a secret."""
 comptime ARCHIVE = 0
 comptime ONE = 1
 comptime FEED = 2
@@ -84,6 +89,19 @@ def feed_xml(issues: List[WeeklyIssue]) -> String:
     return out^
 
 
+def signup_form() -> String:
+    """The newsletter's sign-up: an email box posting to `KIT_FORM`."""
+    return String(
+        "<div class=signup><h2>Get it by email</h2>",
+        "<p class=mute>Every Monday morning, free. Kit sends a confirmation email first;",
+        " unsubscribe from any issue.</p>",
+        "<form method=post action='https://app.kit.com/forms/", KIT_FORM, "/subscriptions'>",
+        "<input type=email name=email_address required placeholder='you@example.com'",
+        " aria-label='Email address' autocomplete=email>",
+        "<button type=submit>Subscribe</button></form></div>",
+    )
+
+
 def _feed_link() -> String:
     return String(
         "<p class=mute>Follow it by <a href='", FEED_PATH, "'>RSS</a>.</p>"
@@ -96,6 +114,7 @@ def archive_body(issues: List[WeeklyIssue]) -> String:
         "<p class=lead>Each week, what changed in Mojo and MAX in modular/modular, and what the",
         " Mojo ecosystem shipped: new libraries, rising ones, releases and Mojo version moves,",
         " from the census.</p>",
+        signup_form(),
         _feed_link(),
     )
     if len(issues) == 0:
@@ -117,6 +136,7 @@ def issue_body(w: WeeklyIssue) -> String:
         "<div class=prose><p class=mute><a href='/weekly'>This Week in Mojo</a> · ", w.week, "</p>",
         "<h1>", html_escape(w.title), "</h1>",
         w.html,
+        signup_form(),
         _feed_link(),
         "</div>",
     )
