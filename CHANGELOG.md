@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.37.0 - 2026-12-14
+
+weekly_digest makes each Monday's issue a draft broadcast in Kit through Kit's API (free plan), for an editor to review and send: a new last step, `kit_broadcast`, with the `orca/kit-api-key` secret (production only). At most one broadcast per week: `digest.broadcasts` records each, Kit's own list is checked for the issue's subject before making one, and a backfill of older weeks makes none.
+
 ## 1.36.0 - 2026-12-13
 
 - **Weekly issues link to each other**: each issue page ends with links to the older and newer issues, and the archive puts a heading over each year once there is more than one. (#289)
