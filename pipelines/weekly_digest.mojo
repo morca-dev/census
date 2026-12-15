@@ -93,12 +93,9 @@ from issue import issue_markdown, issue_title, markdown_html
 from kit import broadcast_body, broadcast_id, find_subject, kit_error
 from spotlight import (
     SYSTEM as SPOTLIGHT_SYSTEM,
-    Candidate,
-    WeekData,
     candidates,
     clean_text,
     pick_queued,
-    is_used,
     material,
     readme,
     spotlight_markdown,

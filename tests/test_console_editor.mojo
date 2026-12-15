@@ -18,7 +18,7 @@ from console_live import LiveData
 from console_routes import console_router
 from model import Library
 from querymodel import QueryModel
-from spotlight_queue import Queued, load, load_all, queue_root, save
+from spotlight_queue import load, load_all, queue_root
 from swap import Swap
 
 comptime HOST = "mojourney.test"
