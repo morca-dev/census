@@ -21,10 +21,14 @@ def issue_title(start: Int64) -> String:
     return String(TITLE, ": ", week_words(start))
 
 
-def issue_markdown(modular: String, ecosystem: String) -> String:
-    """The issue's body: the modular section (`draft.render_body`), then the
-    ecosystem section (`ecosystem.ecosystem_markdown`)."""
-    return String(modular.rstrip("\n"), "\n\n", ecosystem.rstrip("\n"), "\n")
+def issue_markdown(modular: String, ecosystem: String, spotlight: String = "") -> String:
+    """The issue's body: the modular section (`draft.render_body`), the
+    spotlight (`spotlight.spotlight_markdown`) when the week has one, then
+    the ecosystem section (`ecosystem.ecosystem_markdown`)."""
+    var out = String(modular.rstrip("\n"), "\n\n")
+    if spotlight.byte_length() > 0:
+        out += String(spotlight.rstrip("\n"), "\n\n")
+    return String(out, ecosystem.rstrip("\n"), "\n")
 
 
 def html_text(s: String) -> String:
