@@ -335,10 +335,14 @@ def parse_reply(status: Int, body: String) -> Answer:
 
 
 def ask(user: String, tries: Int = 4) raises -> Answer:
-    """One draft request, tried again (up to `tries` in all, with backoff,
-    or after the reply's `Retry-After`) on a rate limit or a server error;
-    any other answer comes back as it is."""
-    var body = request_body(user)
+    """One draft request (`ask_body`)."""
+    return ask_body(request_body(user), tries)
+
+
+def ask_body(body: String, tries: Int = 4) raises -> Answer:
+    """One chat completion request, tried again (up to `tries` in all, with
+    backoff, or after the reply's `Retry-After`) on a rate limit or a server
+    error; any other answer comes back as it is."""
     var attempt = 1
     while True:
         var r = modular_chat(body)

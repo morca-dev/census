@@ -249,7 +249,9 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   drafted by a model, and the ecosystem section, counted from the census,
   assembled into an issue that the console publishes for review and
   `kit_broadcast` makes into a draft broadcast in Kit (`src/kit.mojo`), at
-  most one per week (`digest.broadcasts`). `modular_week` reads the week's first-parent commits
+  most one per week (`digest.broadcasts`). Between the two sections is a
+  spotlight on one active community library, never the same one twice
+  (`spotlight`, `src/spotlight.mojo`, `digest.spotlights`). `modular_week` reads the week's first-parent commits
   of modular/modular from a clone without file contents
   (`src/modularweek.mojo`) and writes them to `digest.modular` as facts: each
   commit under `Mojo/` or `max/` with its product and area (from the paths it

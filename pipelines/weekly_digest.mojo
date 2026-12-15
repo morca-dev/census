@@ -3,7 +3,9 @@ before it is sent: a section on what changed in Mojo and MAX in
 modular/modular, drafted by GLM 5.3 on Modular Cloud from the week's facts
 (`digest.modular` to `digest.drafts`), and a section on the ecosystem the
 census sees (new libraries, rising ones, releases, Mojo version moves),
-counted from its tables with no model (`digest.ecosystem`). The assembled
+counted from its tables with no model (`digest.ecosystem`), with a
+spotlight on one active community library, a different one each week,
+written by GLM 5.3 (`digest.spotlights`). The assembled
 issue goes to `digest.issues`, which the console serves at /weekly and in
 /weekly/feed.xml. The newest week's issue is then made a draft broadcast
 in Kit, at most one per week (`digest.broadcasts`), so nothing is sent
@@ -37,6 +39,15 @@ releases published and the Mojo versions repositories moved to, incidental
 Mojo repos left out, as the console counts them. A week's rows replace the
 ones an earlier run wrote.
 
+`spotlight` runs once per run, after it, over its weeks, oldest first
+(`spotlight`): it ranks the libraries busy in the week (commits in the
+week, stars gained) and takes the best one that no week has had as its
+spotlight, then has GLM 5.3 write two short paragraphs about it from the
+census's numbers, the week's commit subjects and its README. Each attempt
+is a row in `digest.spotlights`; a week whose spotlight is written keeps
+it on a rerun, and one the model gave nothing usable for goes without
+(the step doesn't fail), to be tried again on the next run of the week.
+
 `draft_issue` runs once per run, over its weeks. For each it sends the
 week's facts, with their ids, to GLM 5.3 on Modular Cloud (`draft`), which answers
 with an intro and bullets for Mojo and for MAX as JSON, breaking changes
@@ -45,7 +56,8 @@ is dropped, and the links in the Markdown are made from the ids. The
 prompt, the model's answer and the Markdown are appended to
 `digest.drafts`, so a week drafted again keeps its earlier drafts. Each draft is
 also assembled with the week's ecosystem section into an issue, as
-Markdown and HTML, appended to `digest.issues`. A week without facts gets
+Markdown and HTML, appended to `digest.issues`, with the week's spotlight
+between the two sections. A week without facts gets
 a row saying so, no file and no issue; a week whose two requests gave no
 draft fails the step.
 
@@ -75,6 +87,7 @@ from draft import MODEL, draft_week, render, render_body
 from ecosystem import EcoFact, ecosystem_markdown, week_facts
 from issue import issue_markdown, issue_title, markdown_html
 from kit import broadcast_body, broadcast_id, find_subject, kit_error
+from spotlight import SYSTEM as SPOTLIGHT_SYSTEM, candidates, material, readme, spotlight_markdown, words, write_spotlight
 from lake import (
     ACTIVITY,
     COMMITS,
@@ -83,6 +96,7 @@ from lake import (
     DIGEST_ECOSYSTEM,
     DIGEST_ISSUES,
     DIGEST_MODULAR,
+    DIGEST_SPOTLIGHTS,
     MIGRATIONS,
     RELEASES,
     REPO_STATS,
@@ -96,6 +110,7 @@ from lake import (
     digest_issues_schema,
     digest_modular_schema,
     digest_modular_spec,
+    digest_spotlights_schema,
 )
 from modularweek import read_week
 from weekdigest import Fact
@@ -262,6 +277,102 @@ def _eco_facts(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Dict[String, Lis
     return out^
 
 
+def _spotlights(mut ctx: Ctx) raises -> Dict[String, Tuple[Int64, String, String]]:
+    """Each week's spotlight in `digest.spotlights`, its newest `ok` row:
+    when it was written, the library and the section's Markdown."""
+    var out = Dict[String, Tuple[Int64, String, String]]()
+    var t = table(ctx, DIGEST_SPOTLIGHTS)
+    if not t.metadata.has_current_snapshot:
+        return out^
+    for b in scan(ctx, t).to_batches():
+        var iw = col(b, "week")
+        var iat = col(b, "created_at")
+        var istatus = col(b, "status")
+        var irepo = col(b, "repo")
+        var imd = col(b, "markdown")
+        for r in range(b.num_rows):
+            if str_at(b.column(istatus), r) != "ok":
+                continue
+            var w = str_at(b.column(iw), r)
+            var at = i64_at(b.column(iat), r)
+            if w in out and out[w][0] >= at:
+                continue
+            out[w] = (at, str_at(b.column(irepo), r), str_at(b.column(imd), r))
+    return out^
+
+
+def spotlight(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Seq[ModularWeek]:
+    """Picks and writes each of the run's weeks' spotlight, oldest week
+    first, into `digest.spotlights`; a week that has one keeps it. Hands
+    the weeks on."""
+    var t = ensure_table(ctx, DIGEST_SPOTLIGHTS, digest_spotlights_schema())
+    var have = _spotlights(ctx)
+    var used = Dict[String, Bool]()
+    for e in have.items():
+        used[e.value[1].lower()] = True
+    var order = List[Int]()
+    for i in range(len(weeks)):
+        order.append(i)
+    for i in range(1, len(order)):
+        var j = i
+        while j > 0 and weeks.items[order[j - 1]].week > weeks.items[order[j]].week:
+            order.swap_elements(j - 1, j)
+            j -= 1
+    var b = BatchBuilder(digest_spotlights_schema())
+    var c = b.roots.copy()
+    for i in order:
+        ref w = weeks.items[i]
+        if w.week in have:
+            ctx.log(String(w.week, ": keeps its spotlight, ", have[w.week][1]))
+            continue
+        var cands = candidates(w.start, used)
+        b.add_str(c[0], w.week)
+        b.add_int(c[1], now() * 1_000_000)
+        if len(cands) == 0:
+            ctx.log(String(w.week, ": no library qualifies for the spotlight"))
+            b.add_str(c[2], "no candidate")
+            for k in range(3, 15):
+                b.add_null(c[k])
+            continue
+        ref best = cands[0]
+        var others = String()
+        for k in range(1, min(len(cands), 11)):
+            others += String(cands[k].repo, " ", cands[k].score, "\n")
+        var user = material(best, readme(best.repo))
+        var got = write_spotlight(user)
+        var md = String()
+        if got.text:
+            md = spotlight_markdown(best.repo, best.stars, got.text)
+            used[best.repo.lower()] = True
+            ctx.log(String(
+                w.week, ": spotlight on ", best.repo, " (score ", best.score, ": ",
+                best.week_commits, " commits, ", best.gained, " stars gained, of ",
+                len(cands), " candidates), ", words(got.text), " words, ",
+                got.input_tokens, " tokens in and ", got.output_tokens, " out",
+            ))
+        else:
+            ctx.log(String(
+                w.week, ": no spotlight text for ", best.repo, " after ", got.calls,
+                " requests: ", got.error,
+            ))
+        b.add_str(c[2], "ok" if got.text else "no text")
+        b.add_str(c[3], best.repo)
+        b.add_int(c[4], best.score)
+        b.add_int(c[5], Int64(best.week_commits))
+        b.add_int(c[6], best.gained)
+        b.add_int(c[7], best.stars)
+        add_str_or_null(b, c[8], others)
+        b.add_str(c[9], String("system:\n", SPOTLIGHT_SYSTEM, "\n\nuser:\n", user))
+        add_str_or_null(b, c[10], got.raw)
+        add_str_or_null(b, c[11], md)
+        b.add_str(c[12], MODEL)
+        b.add_int(c[13], got.input_tokens)
+        b.add_int(c[14], got.output_tokens)
+    if b.rows() > 0:
+        _ = append(ctx, t, [b^.build()])
+    return weeks.copy()
+
+
 def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
     """Drafts each of the run's weeks from its rows in `digest.modular` and
     appends the drafts to `digest.drafts` as one snapshot; returns how many
@@ -270,6 +381,7 @@ def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
     var ti = ensure_table(ctx, DIGEST_ISSUES, digest_issues_schema())
     var facts = _facts(ctx, weeks)
     var eco = _eco_facts(ctx, weeks)
+    var spots = _spotlights(ctx)
     var bi = BatchBuilder(digest_issues_schema())
     var ci = bi.roots.copy()
     var dir = getenv("WEEKLY_DRAFTS_DIR")
@@ -302,7 +414,10 @@ def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
             ref draft = d.draft.value()
             markdown = render(w.week, w.start, id, draft, fs)
             var title = issue_title(w.start)
-            var body = issue_markdown(render_body(draft, fs), ecosystem_markdown(eco[w.week]))
+            var spot = spots[w.week][2] if w.week in spots else String()
+            var body = issue_markdown(
+                render_body(draft, fs), ecosystem_markdown(eco[w.week]), spot
+            )
             bi.add_str(ci[0], w.week)
             bi.add_str(ci[1], id)
             bi.add_int(ci[2], created * 1_000_000)
@@ -330,6 +445,9 @@ def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
                 with open(path, "w") as f:
                     f.write(markdown)
                     f.write("\n")
+                    if spot:
+                        f.write(spot)
+                        f.write("\n")
                     f.write(ecosystem_markdown(eco[w.week]))
                 ctx.log(String(w.week, ": wrote ", path))
         b.add_str(c[0], w.week)
@@ -505,7 +623,22 @@ comptime EcosystemWeekStep = Step[
     reads=[REPOS, COMMITS, REPO_STATS, ACTIVITY, RELEASES, MIGRATIONS],
     replaces=[DIGEST_ECOSYSTEM],
 ]
-# `Gather`: once per run, with every week's `ModularWeek`. It reads the
+# `Gather`: once per run, so the run's weeks take their spotlights in
+# turn (two at once could pick the same library). `writes=`: every attempt
+# is kept; a week's newest `ok` row is its spotlight. It reads the tables
+# `ecosystem_week` does, for the same counts.
+comptime SpotlightStep = Step[
+    "spotlight",
+    Seq[ModularWeek],
+    Seq[ModularWeek],
+    spotlight,
+    Gather,
+    after=EcosystemWeekStep,
+    retries=1,
+    reads=[REPOS, COMMITS, REPO_STATS, ACTIVITY, RELEASES, MIGRATIONS, DIGEST_SPOTLIGHTS],
+    writes=[DIGEST_SPOTLIGHTS],
+]
+# `Gather` after `Gather`: once per run, with every week's `ModularWeek`. It reads the
 # facts back from the tables rather than taking them as the step's input,
 # which morca keeps small. `writes=`, not `replaces=`: every draft and
 # every issue is kept; the console serves each week's newest issue.
@@ -515,9 +648,9 @@ comptime DraftIssue = Step[
     Int,
     draft_issue,
     Gather,
-    after=EcosystemWeekStep,
+    after=SpotlightStep,
     retries=1,
-    reads=[DIGEST_MODULAR, DIGEST_ECOSYSTEM],
+    reads=[DIGEST_MODULAR, DIGEST_ECOSYSTEM, DIGEST_SPOTLIGHTS],
     writes=[DIGEST_DRAFTS, DIGEST_ISSUES],
 ]
 # `Gather` after `Gather`: once per run, after the issues are written; it
@@ -542,6 +675,7 @@ comptime WeeklyDigest = Pipeline[
     "weekly_digest",
     ModularWeekStep,
     EcosystemWeekStep,
+    SpotlightStep,
     DraftIssue,
     KitBroadcast,
     partitions=Weekly["2026-W46"],

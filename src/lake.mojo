@@ -42,6 +42,7 @@ comptime DIGEST_DRAFTS = "digest.drafts"
 comptime DIGEST_ECOSYSTEM = "digest.ecosystem"
 comptime DIGEST_ISSUES = "digest.issues"
 comptime DIGEST_BROADCASTS = "digest.broadcasts"
+comptime DIGEST_SPOTLIGHTS = "digest.spotlights"
 
 comptime EVENTS_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -713,6 +714,38 @@ or `found` when Kit already had a broadcast with the issue's subject."""
 
 def digest_broadcasts_schema() raises -> Schema:
     return Schema.parse(DIGEST_BROADCASTS_SCHEMA)
+
+
+comptime DIGEST_SPOTLIGHTS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"created_at","required":true,"type":"timestamptz"},'
+    '{"id":3,"name":"status","required":true,"type":"string"},'
+    '{"id":4,"name":"repo","required":false,"type":"string"},'
+    '{"id":5,"name":"score","required":false,"type":"long"},'
+    '{"id":6,"name":"week_commits","required":false,"type":"long"},'
+    '{"id":7,"name":"stars_gained","required":false,"type":"long"},'
+    '{"id":8,"name":"stars","required":false,"type":"long"},'
+    '{"id":9,"name":"candidates","required":false,"type":"string"},'
+    '{"id":10,"name":"prompt","required":false,"type":"string"},'
+    '{"id":11,"name":"raw","required":false,"type":"string"},'
+    '{"id":12,"name":"markdown","required":false,"type":"string"},'
+    '{"id":13,"name":"model","required":false,"type":"string"},'
+    '{"id":14,"name":"input_tokens","required":false,"type":"long"},'
+    '{"id":15,"name":"output_tokens","required":false,"type":"long"}]}'
+)
+"""The Spotlight of each issue of This Week in Mojo: one row per attempt,
+appended by weekly_digest's spotlight step. `status` is `ok` (`repo` is
+the week's spotlight and `markdown` its section), `no candidate` (no
+library qualified) or `no text` (the model gave nothing usable; `raw` has
+its answer). A week's newest `ok` row is its spotlight, and a week that
+has one keeps it on a rerun. No library is the spotlight of two weeks: one
+named by a week's `ok` row isn't a candidate for another. `candidates` is
+the runners-up, best first, as `repo score` lines, for the editor."""
+
+
+def digest_spotlights_schema() raises -> Schema:
+    return Schema.parse(DIGEST_SPOTLIGHTS_SCHEMA)
 
 
 def measures_schema() raises -> Schema:
