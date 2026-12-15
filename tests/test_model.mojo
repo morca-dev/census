@@ -466,8 +466,10 @@ def _stats(rows: List[Tuple[String, String, String, String, Int]]) raises -> Lis
         cs[1].add(date(days_of(r[1])))
         cs[2].add(ts(_us(r[1])))
         cs[3].add(Datum.string_(r[2]))
+        # GitHub gives no numbers for a repository that is gone or blocked.
+        var numbers = r[2] != "gone" and r[2] != "blocked"
         for i in range(4, 8):
-            cs[i].add(Datum.long_(7))
+            cs[i].add(Datum.long_(7) if numbers else Datum.none())
         topics.add(json_strings(["mojo"]))
         rest[0].add(Datum.bool_(False))
         rest[1].add(Datum.none())
@@ -545,6 +547,44 @@ def test_renamed_repo_is_shown_under_its_current_name() raises:
     assert_equal(l.used_by[0], "o/user")
     assert_equal(libs[1].depends_on[0], "neworg/morca")
     _ = run(String("rm -rf '", dir, "'"))
+
+
+def test_gone_repo_says_so_whatever_the_row_order() raises:
+    """GitHub answered 404 for a repository the days after its last good
+    row: its state is `gone`, from the newest row, though that row has no
+    numbers and the last good one is read after it; its numbers stay those
+    of the last good row."""
+    for order in range(2):
+        var dir = String(getenv("TMPDIR", "/tmp"), "/census-test-gone-", perf_counter_ns())
+        var cat = FilesystemCatalog.local(dir)
+        var repos_t = cat.create_table("mojo", "repos", Schema.parse(REPOS_NO_TOPICS))
+        _ = cat.create_table("mojo", "commits", Schema.parse(COMMITS_SCHEMA))
+        var stats_t = cat.create_table("mojo", "repo_stats", Schema.parse(REPO_STATS_SCHEMA))
+        var names: List[String] = ["o/moxie"]
+        _ = repos_t.append([batch_of(_repos(names, "2026-11-29", "found"))])
+        var good: List[Tuple[String, String, String, String, Int]] = [
+            ("o/moxie", "2026-12-06", "ok", "", 7),
+            ("o/moxie", "2026-12-07", "ok", "", 7),
+        ]
+        var gone: List[Tuple[String, String, String, String, Int]] = [
+            ("o/moxie", "2026-12-09", "gone", "", 0),
+            ("o/moxie", "2026-12-08", "gone", "", 0),
+        ]
+        if order == 0:
+            _ = stats_t.append([batch_of_columns(_stats(gone))])
+            _ = stats_t.append([batch_of_columns(_stats(good))])
+        else:
+            _ = stats_t.append([batch_of_columns(_stats(good))])
+            _ = stats_t.append([batch_of_columns(_stats(gone))])
+        _ = setenv("MORCA_WAREHOUSE", dir)
+        var b = Builder(Int(days_of("2026-12-09")))
+        var libs = libraries(b)
+        assert_equal(len(libs), 1)
+        assert_equal(libs[0].state, "gone")
+        assert_equal(libs[0].stats_as_of, days_of("2026-12-07"))
+        assert_equal(libs[0].stars, 7)
+        assert_equal(libs[0].description, "as of 2026-12-07")
+        _ = run(String("rm -rf '", dir, "'"))
 
 
 def main() raises:

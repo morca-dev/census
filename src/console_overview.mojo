@@ -22,7 +22,7 @@ from overview import (
 
 from console_cache import Cache, refresh_secs
 from console_how import MORCA_UI
-from console_layout import _empty, _help, _n, _page, _this_month
+from console_layout import _empty, _gone_mark, _help, _n, _page, _this_month
 from console_pages import page_json, page_line
 from console_list import _raw_query, incidental_title
 
@@ -616,7 +616,7 @@ def overview(req: Request, c: Cache) raises -> Response:
             for i in range(len(c.rising)):
                 h.write(
                     "<tr><td><a class=repo href='/repos/", html_escape(c.rising[i]), "'>",
-                    html_escape(c.rising[i]), "</a></td><td class=num>", _signed(c.rising_gain[i]),
+                    html_escape(c.rising[i]), "</a>", _gone_mark(c.state_of(c.rising[i])), "</td><td class=num>", _signed(c.rising_gain[i]),
                     "</td><td class=num>", _n(c.rising_stars[i]),
                     "</td><td class=num>", _signed(c.rising_forks[i]),
                     "</td><td class=num>", _n(c.rising_used_by[i]),
@@ -642,7 +642,7 @@ def overview(req: Request, c: Cache) raises -> Response:
             for i in range(len(c.starred)):
                 h.write(
                     "<tr><td><a class=repo href='/repos/", html_escape(c.starred[i]), "'>",
-                    html_escape(c.starred[i]), "</a></td><td class=num>", _n(c.starred_stars[i]),
+                    html_escape(c.starred[i]), "</a>", _gone_mark(c.state_of(c.starred[i])), "</td><td class=num>", _n(c.starred_stars[i]),
                     "</td><td class=num>", _signed(c.starred_gain[i]),
                     "</td><td class=num>", _n(c.starred_forks[i]),
                     "</td><td class=num>", _n(c.starred_used_by[i]), "</td></tr>",
@@ -667,7 +667,7 @@ def overview(req: Request, c: Cache) raises -> Response:
             for i in range(len(c.active_repos)):
                 h.write(
                     "<tr><td><a class=repo href='/repos/", html_escape(c.active_repos[i]), "'>",
-                    html_escape(c.active_repos[i]), "</a></td><td class=num>", _n(c.active_commits[i]),
+                    html_escape(c.active_repos[i]), "</a>", _gone_mark(c.state_of(c.active_repos[i])), "</td><td class=num>", _n(c.active_commits[i]),
                     "</td><td class=num>", _signed(c.active_lines[i]), "</td></tr>",
                 )
             h.write("</tbody></table></div>")
@@ -702,7 +702,7 @@ def overview(req: Request, c: Cache) raises -> Response:
                 else:
                     h.write(
                         "<tr><td><a class=repo href='/repos/", html_escape(d.name), "'>",
-                        html_escape(d.name), "</a>",
+                        html_escape(d.name), "</a>", _gone_mark(c.state_of(d.name)),
                     )
                 h.write(
                     "</td><td class=num>", _n(d.used_by), "</td><td class=num>", _n(d.used_by - d.internal),
