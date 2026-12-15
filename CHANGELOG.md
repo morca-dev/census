@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.38.1 - 2026-12-15
+
+- **Repos GitHub no longer has**: a deleted, private or blocked repo's page says "GitHub says gone" reliably and links nothing on GitHub (commits stay listed, unlinked, with the reason on hover), and the home page's tables and the repo lists mark it `gone`. (#296)
+
 ## 1.38.0 - 2026-12-15
 
 This Week in Mojo has a Spotlight section: each week one active community library, never one an earlier week had, picked by its commits and stars gained in the week (Modular's repos and incidental ones left out) and written up by GLM 5.3 from the census's numbers, the week's commit subjects and its README. A new step, `spotlight`, records each pick in `digest.spotlights`; a week keeps its spotlight on a rerun, and a week the model gave nothing usable for goes without one rather than failing.
