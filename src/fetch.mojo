@@ -680,6 +680,24 @@ def kit(method: String, path: String, body: String = "") raises -> Reply:
     return Reply(resp.status, resp.text(), -1, _header_int(resp, "retry-after"), -1)
 
 
+def morca_ui(method: String, path: String, body: String = "", token: String = "") raises -> Reply:
+    """`method` on the stack's morca UI (`CONSOLE_UI_URL`, else
+    `http://ui:8270`, its address inside the stack), with `token` as a
+    bearer token when there is one; any status comes back as a `Reply`.
+    The console's editor logs in and checks its users with it."""
+    var c = _client(5_000, 15_000)
+    var url = String(getenv("CONSOLE_UI_URL", "http://ui:8270").rstrip("/"), path)
+    var req = Request(method=method, url=url, body=List[UInt8](body.as_bytes()))
+    req.headers.set("User-Agent", USER_AGENT)
+    req.headers.set("Accept", "application/json")
+    if body:
+        req.headers.set("Content-Type", "application/json")
+    if token:
+        req.headers.set("Authorization", String("Bearer ", token))
+    var resp = c.send(req)
+    return Reply(resp.status, resp.text(), -1, -1, -1)
+
+
 def raw_file(repo: String, branch: String, file: String) raises -> String:
     """A file from raw.githubusercontent.com, or "" if it isn't there. These
     requests are not part of the REST API's rate limit and send no token."""

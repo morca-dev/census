@@ -250,8 +250,9 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   assembled into an issue that the console publishes for review and
   `kit_broadcast` makes into a draft broadcast in Kit (`src/kit.mojo`), at
   most one per week (`digest.broadcasts`). Between the two sections is a
-  spotlight on one active community library, never the same one twice
-  (`spotlight`, `src/spotlight.mojo`, `digest.spotlights`). `modular_week` reads the week's first-parent commits
+  spotlight on one community library, never the same one twice
+  (`spotlight`, `src/spotlight.mojo`, `digest.spotlights`): the editor's
+  queued choice with the highest priority, else the most active library. `modular_week` reads the week's first-parent commits
   of modular/modular from a clone without file contents
   (`src/modularweek.mojo`) and writes them to `digest.modular` as facts: each
   commit under `Mojo/` or `max/` with its product and area (from the paths it
@@ -406,6 +407,20 @@ made in Kit doesn't come back to the site, and a week run again adds a newer
 issue to the site but leaves Kit's draft as it was. To redo a week's draft,
 delete it in Kit and the week's row in `digest.broadcasts`, then run the
 week again.
+
+The Spotlight can be chosen and written by hand. On the console,
+`/editor/spotlights` (and a Spotlight link on each library's page, shown
+once you have logged in) needs a morca UI login, the one for
+orca.mojourney.dev: the console checks it with the stack's UI. On a
+library's page in the editor you can draft its text with GLM 5.3 (a minute
+or so, from its last seven days and README), edit it, and save it to the
+queue with a priority; the queue page orders the entries and changes their
+priorities. Each Monday's run takes the queued entry with the highest
+priority (equal ones, the one saved first) whose library hasn't been a
+spotlight, and uses its text as saved; priority 0 parks an entry. With
+nothing left in the queue the run picks and writes one itself. The queue is
+one JSON file per library beside the warehouse
+(`s3://<bucket>/editor/spotlights/`, `src/spotlight_queue.mojo`).
 
 By hand, weekly_digest drafts one or more weeks. It needs a Modular Cloud API key (console.modular.com); the clone of modular/modular (about
 100 MB without file contents) is kept in `WEEKLY_WORKDIR` and only fetched

@@ -192,3 +192,16 @@ secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key", KIT_API_KEY = "orca/
 # is behind (pipelines/activity_watch.mojo). It reads one column.
 [pipelines.activity_watch]
 memory_gb = "auto..1"
+
+# The console (bin/console.mojo), as the stack runs it beside the UI
+# (morca docs/morca-toml.md, Apps). Declared so it gets MODULAR_API_KEY, for
+# the spotlight editor's drafts (src/console_editor.mojo), and the UI's
+# address inside the stack, which the editor logs in through. POSTHOG_KEY
+# is the site's public PostHog project key (it is in every page's HTML),
+# which an undeclared app had from hetzner.env's POSTHOG_KEY. The port is
+# hetzner.env's APPS=console:8080.
+[apps.console]
+port = 8080
+lake = true
+env = { POSTHOG_KEY = "phc_n3y95XLFqPzcgcJ34J7HKMCQrC7Ysi5WmGnvhwJbkaCy", CONSOLE_UI_URL = "http://ui:8270" }
+secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key" }

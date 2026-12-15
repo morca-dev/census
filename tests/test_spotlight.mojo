@@ -3,9 +3,16 @@ reading and cleaning its answer."""
 
 from std.testing import TestSuite, assert_equal, assert_false, assert_raises, assert_true
 
+from std.os import getenv, setenv
+from std.subprocess import run
+
 from issue import issue_markdown, markdown_html
+from model import Library
+from spotlight_queue import Queued, decode, encode, entry_path, load, load_all, queue_root, remove, save, sort_queue, valid_repo
 from spotlight import (
     Candidate,
+    WeekData,
+    pick_queued,
     clean_text,
     material,
     owner_left_out,
@@ -89,6 +96,76 @@ def test_section() raises:
     assert_true("<h2>Spotlight: acme/json</h2>" in html)
     assert_true("<p>Para one.</p>\n<p>Para two.</p>" in html)
     assert_true('<a href="https://github.com/acme/json">acme/json on GitHub</a>' in html)
+
+
+def _lib(repo: String, aliases: List[String] = List[String]()) -> Library:
+    return Library(
+        repo, "A library", 1_700_000_000_000_000, 1_700_000_000_000_000, "language", 9, 3, "MIT",
+        100, 4, 1_700_000_000_000_000, 1_710_000_000_000_000, 2_000, 10, "pixi", "25.1",
+        List[String](), 0, 1, 2, False, "ok", "", "pixi.lock", "", "", -1, List[String](),
+        List[String](), List[String](), List[String](), List[String](), "rattler", repo,
+        aliases.copy(),
+    )
+
+
+def test_queue_root() raises:
+    _ = setenv("CONSOLE_EDITOR_DIR", "")
+    _ = setenv("MORCA_WAREHOUSE", "s3://bucket/warehouse")
+    assert_equal(queue_root(), "s3://bucket/editor")
+    _ = setenv("MORCA_WAREHOUSE", "build/lake")
+    assert_equal(queue_root(), "build/lake-editor")
+    _ = setenv("CONSOLE_EDITOR_DIR", "s3://b/x/")
+    assert_equal(queue_root(), "s3://b/x")
+    assert_equal(entry_path("s3://b/x", "Acme/JSON"), "s3://b/x/spotlights/acme/json.json")
+    for bad in ["acme", "acme/../x", "../acme", "a/b/c", "acme/js on", "acme/..", "/json"]:
+        assert_false(valid_repo(String(bad)), String(bad))
+    with assert_raises():
+        _ = entry_path("r", "acme/..")
+
+
+def test_queue_store() raises:
+    var dir = String(getenv("TMPDIR", "/tmp").rstrip("/"), "/census-test-queue")
+    _ = run(String("rm -rf '", dir, "'"))
+    assert_equal(len(load_all(dir)), 0)
+    var q = Queued("acme/json", "Line \"one\".\n\nTwo.", 3, 1_765_000_000, "marius")
+    assert_equal(decode(encode(q)).text, q.text)
+    save(dir, q)
+    save(dir, Queued("acme/http", "x", 3, 1_764_000_000, "marius"))
+    save(dir, Queued("acme/toml", "y", 9, 1_766_000_000, "marius"))
+    save(dir, Queued("acme/zero", "z", 0, 1_700_000_000, "marius"))
+    var all = load_all(dir)
+    assert_equal(len(all), 4)
+    # Priority first, then the one saved first.
+    assert_equal(all[0].repo, "acme/toml")
+    assert_equal(all[1].repo, "acme/http")
+    assert_equal(all[2].repo, "acme/json")
+    assert_equal(all[3].repo, "acme/zero")
+    assert_equal(load(dir, "ACME/Json").value().text, q.text)
+    remove(dir, "acme/json")
+    assert_false(load(dir, "acme/json"))
+    _ = run(String("rm -rf '", dir, "'"))
+
+
+def test_pick_queued() raises:
+    _ = setenv("MORCA_WAREHOUSE", String(getenv("TMPDIR", "/tmp").rstrip("/"), "/census-test-no-lake"))
+    var libs: List[Library] = [_lib("acme/json", ["old/json"]), _lib("acme/http"), _lib("acme/toml")]
+    var d = WeekData(libs^, 1_765_152_000)
+    var queue: List[Queued] = [
+        Queued("acme/parked", "text", 0, 1, "m"),
+        Queued("ghost/repo", "text", 9, 1, "m"),  # not a library
+        Queued("old/json", "text", 8, 1, "m"),  # an old name of acme/json
+        Queued("acme/http", "", 7, 1, "m"),  # no text
+        Queued("acme/toml", "text", 6, 1, "m"),
+    ]
+    sort_queue(queue)
+    var used = Dict[String, Bool]()
+    assert_equal(queue[pick_queued(queue, d, used)].repo, "old/json")
+    assert_equal(d.current("OLD/json"), "acme/json")
+    # Once acme/json is spotlighted, under either name, the next is taken.
+    used["acme/json"] = True
+    assert_equal(queue[pick_queued(queue, d, used)].repo, "acme/toml")
+    used["acme/toml"] = True
+    assert_equal(pick_queued(queue, d, used), -1)
 
 
 def main() raises:

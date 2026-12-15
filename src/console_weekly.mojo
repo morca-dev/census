@@ -117,6 +117,7 @@ def archive_body(issues: List[WeeklyIssue]) -> String:
         " from the census.</p>",
         signup_form(),
         _feed_link(),
+        "<p class=editor-link hidden><a href='/editor/spotlights'>Spotlight queue</a></p>",
     )
     if len(issues) == 0:
         h += "<p>No issue yet.</p>"

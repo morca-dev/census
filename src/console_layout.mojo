@@ -153,6 +153,10 @@ comptime MARK = (
 """The tab icon's amber square with three white bars: reads on both themes."""
 
 comptime HELP_JS = (
+    # The editor's links (console_editor), hidden unless its hint cookie says
+    # someone logged in here: the pages are the same for everyone at the edge.
+    "<script>if(document.cookie.split('; ').indexOf('census_editor_hint=1')>=0)"
+    "document.querySelectorAll('.editor-link').forEach(a=>{a.hidden=false})</script>"
     "<script>(()=>{const hs=[];"
     "const place=p=>{p.style.left='';const w=document.documentElement.clientWidth,"
     "r=p.getBoundingClientRect();let d=0;if(r.right>w-8)d=r.right-(w-8);if(r.left-d<8)d=r.left-8;"

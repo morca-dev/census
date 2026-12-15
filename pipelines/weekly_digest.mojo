@@ -4,8 +4,9 @@ modular/modular, drafted by GLM 5.3 on Modular Cloud from the week's facts
 (`digest.modular` to `digest.drafts`), and a section on the ecosystem the
 census sees (new libraries, rising ones, releases, Mojo version moves),
 counted from its tables with no model (`digest.ecosystem`), with a
-spotlight on one active community library, a different one each week,
-written by GLM 5.3 (`digest.spotlights`). The assembled
+spotlight on one community library, a different one each week: the
+editor's queued choice with the highest priority, else the most active
+library, written up by GLM 5.3 (`digest.spotlights`). The assembled
 issue goes to `digest.issues`, which the console serves at /weekly and in
 /weekly/feed.xml. The newest week's issue is then made a draft broadcast
 in Kit, at most one per week (`digest.broadcasts`), so nothing is sent
@@ -40,7 +41,10 @@ Mojo repos left out, as the console counts them. A week's rows replace the
 ones an earlier run wrote.
 
 `spotlight` runs once per run, after it, over its weeks, oldest first
-(`spotlight`): it ranks the libraries busy in the week (commits in the
+(`spotlight`). It first takes the editor's queue (`spotlight_queue`,
+edited in the console at /editor/spotlights): the entry with the highest
+priority whose library no week has had, its text as the editor wrote it.
+With none left, it ranks the libraries busy in the week (commits in the
 week, stars gained) and takes the best one that no week has had as its
 spotlight, then has GLM 5.3 write two short paragraphs about it from the
 census's numbers, the week's commit subjects and its README. Each attempt
@@ -87,7 +91,22 @@ from draft import MODEL, draft_week, render, render_body
 from ecosystem import EcoFact, ecosystem_markdown, week_facts
 from issue import issue_markdown, issue_title, markdown_html
 from kit import broadcast_body, broadcast_id, find_subject, kit_error
-from spotlight import SYSTEM as SPOTLIGHT_SYSTEM, candidates, material, readme, spotlight_markdown, words, write_spotlight
+from spotlight import (
+    SYSTEM as SPOTLIGHT_SYSTEM,
+    Candidate,
+    WeekData,
+    candidates,
+    clean_text,
+    pick_queued,
+    is_used,
+    material,
+    readme,
+    spotlight_markdown,
+    week_data,
+    words,
+    write_spotlight,
+)
+from spotlight_queue import Queued, load_all, queue_root
 from lake import (
     ACTIVITY,
     COMMITS,
@@ -303,13 +322,22 @@ def _spotlights(mut ctx: Ctx) raises -> Dict[String, Tuple[Int64, String, String
 
 def spotlight(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Seq[ModularWeek]:
     """Picks and writes each of the run's weeks' spotlight, oldest week
-    first, into `digest.spotlights`; a week that has one keeps it. Hands
+    first, into `digest.spotlights`: the editor's queued one with the
+    highest priority (`spotlight_queue`) if any is left, else the best
+    candidate, written by the model. A week that has one keeps it. Hands
     the weeks on."""
     var t = ensure_table(ctx, DIGEST_SPOTLIGHTS, digest_spotlights_schema())
     var have = _spotlights(ctx)
     var used = Dict[String, Bool]()
     for e in have.items():
         used[e.value[1].lower()] = True
+    var queue = List[Queued]()
+    var root = queue_root()
+    try:
+        queue = load_all(root)
+        ctx.log(String(len(queue), " spotlights in the editor's queue (", root, ")"))
+    except e:
+        ctx.log(String("the editor's queue (", root, ") didn't read, so none is taken from it: ", e))
     var order = List[Int]()
     for i in range(len(weeks)):
         order.append(i)
@@ -325,14 +353,44 @@ def spotlight(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Seq[ModularWeek]:
         if w.week in have:
             ctx.log(String(w.week, ": keeps its spotlight, ", have[w.week][1]))
             continue
-        var cands = candidates(w.start, used)
+        var d = week_data(w.start)
         b.add_str(c[0], w.week)
         b.add_int(c[1], now() * 1_000_000)
+        for ref q in queue:
+            if q.priority > 0 and not d.current(q.repo):
+                ctx.log(String(w.week, ": queued spotlight ", q.repo, " isn't a library in the census, skipped"))
+        var k = pick_queued(queue, d, used)
+        if k >= 0:
+            var best = d.candidate(queue[k].repo).value().copy()
+            var text = clean_text(queue[k].text)
+            var by = queue[k].saved_by.copy()
+            used[best.repo.lower()] = True
+            ctx.log(String(
+                w.week, ": spotlight on ", best.repo, " from the editor's queue (saved by ",
+                by, "), ", words(text), " words",
+            ))
+            b.add_str(c[2], "ok")
+            b.add_str(c[3], best.repo)
+            b.add_int(c[4], best.score)
+            b.add_int(c[5], Int64(best.week_commits))
+            b.add_int(c[6], best.gained)
+            b.add_int(c[7], best.stars)
+            b.add_null(c[8])
+            b.add_null(c[9])
+            b.add_str(c[10], text)
+            b.add_str(c[11], spotlight_markdown(best.repo, best.stars, text))
+            b.add_null(c[12])
+            b.add_int(c[13], 0)
+            b.add_int(c[14], 0)
+            b.add_str(c[15], String("editor:", by))
+            continue
+        var cands = candidates(d, used)
         if len(cands) == 0:
             ctx.log(String(w.week, ": no library qualifies for the spotlight"))
             b.add_str(c[2], "no candidate")
             for k in range(3, 15):
                 b.add_null(c[k])
+            b.add_str(c[15], "auto")
             continue
         ref best = cands[0]
         var others = String()
@@ -368,6 +426,7 @@ def spotlight(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Seq[ModularWeek]:
         b.add_str(c[12], MODEL)
         b.add_int(c[13], got.input_tokens)
         b.add_int(c[14], got.output_tokens)
+        b.add_str(c[15], "auto")
     if b.rows() > 0:
         _ = append(ctx, t, [b^.build()])
     return weeks.copy()
