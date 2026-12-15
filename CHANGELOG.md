@@ -3,6 +3,12 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.38.0 - 2026-12-15
+
+This Week in Mojo has a Spotlight section: each week one active community library, never one an earlier week had, picked by its commits and stars gained in the week (Modular's repos and incidental ones left out) and written up by GLM 5.3 from the census's numbers, the week's commit subjects and its README. A new step, `spotlight`, records each pick in `digest.spotlights`; a week keeps its spotlight on a rerun, and a week the model gave nothing usable for goes without one rather than failing.
+
+A spotlight editor on the console, behind the morca UI's login: `/editor/spotlights` lists the queued spotlights by priority and changes their priorities, and `/editor/spotlight/<owner>/<name>` (linked from each library's page once logged in) drafts a library's text with GLM 5.3, lets you edit it and saves it to the queue. weekly_digest's spotlight step takes the queued entry with the highest priority whose library hasn't been spotlighted, its text as saved, before picking one itself; `digest.spotlights` gains `source` (`auto` or `editor:<user>`). The console is now declared in morca.toml (`[apps.console]`), for the Modular Cloud key and the UI's address.
+
 ## 1.37.0 - 2026-12-14
 
 weekly_digest makes each Monday's issue a draft broadcast in Kit through Kit's API (free plan), for an editor to review and send: a new last step, `kit_broadcast`, with the `orca/kit-api-key` secret (production only). At most one broadcast per week: `digest.broadcasts` records each, Kit's own list is checked for the issue's subject before making one, and a backfill of older weeks makes none.
