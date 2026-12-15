@@ -49,6 +49,7 @@ from querymodel import QueryModel, load_model, semantic_on
 from console_cache import RETRY_SECS, Cache, refresh_secs
 from console_live import LiveData, live_refresher
 from console_routes import console_router
+from console_editor import DraftJobs, draft_worker
 from console_mcp import McpState, new_mcp_state
 from mcp_events import posthog_flusher
 
@@ -201,7 +202,12 @@ def main() raises:
     if st.events.on():
         var flusher = ThreadHandle.spawn[posthog_flusher](OpaquePtr(unsafe_from_address=Int(Pointer(to=st.events))))
         flusher.detach()
-    var r = console_router(cache, checks, model, live, mcp)
+    # The editor's spotlight drafts, written off the server's thread.
+    var pd = unsafe_alloc[DraftJobs](1)
+    pd.unsafe_write(DraftJobs(cache))
+    var drafter = ThreadHandle.spawn[draft_worker](OpaquePtr(unsafe_from_address=Int(pd)))
+    drafter.detach()
+    var r = console_router(cache, checks, model, live, mcp, Int(pd))
     var addr = String("0.0.0.0:", getenv("PORT", "8080"))
     var server = HttpServer.bind(SocketAddr.parse(addr), ServerConfig())
     print("console on http://", addr, sep="")

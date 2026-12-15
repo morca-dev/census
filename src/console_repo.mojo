@@ -573,6 +573,7 @@ def repo_page(req: Request, c: Cache) raises -> Response:
             l.commits, " commits (", day(l.first_commit), " to ", day(l.last_commit), ")",
             String(" &middot; <strong>archived</strong>") if l.archived else String(),
             _formerly(l.aliases),
+            "<a class=editor-link hidden href='/editor/spotlight/", html_escape(repo), "'> &middot; Spotlight</a>",
             String(" &middot; GitHub says <strong>", html_escape(l.state), "</strong>")
                 if l.state.byte_length() > 0 and l.state != "ok" and l.state != "renamed" else String(),
             "</p>", _incidental_line(l), "<div class=stats>",

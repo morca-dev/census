@@ -732,7 +732,8 @@ comptime DIGEST_SPOTLIGHTS_SCHEMA = (
     '{"id":12,"name":"markdown","required":false,"type":"string"},'
     '{"id":13,"name":"model","required":false,"type":"string"},'
     '{"id":14,"name":"input_tokens","required":false,"type":"long"},'
-    '{"id":15,"name":"output_tokens","required":false,"type":"long"}]}'
+    '{"id":15,"name":"output_tokens","required":false,"type":"long"},'
+    '{"id":16,"name":"source","required":true,"type":"string"}]}'
 )
 """The Spotlight of each issue of This Week in Mojo: one row per attempt,
 appended by weekly_digest's spotlight step. `status` is `ok` (`repo` is
@@ -741,7 +742,10 @@ library qualified) or `no text` (the model gave nothing usable; `raw` has
 its answer). A week's newest `ok` row is its spotlight, and a week that
 has one keeps it on a rerun. No library is the spotlight of two weeks: one
 named by a week's `ok` row isn't a candidate for another. `candidates` is
-the runners-up, best first, as `repo score` lines, for the editor."""
+the runners-up, best first, as `repo score` lines, for the editor.
+`source` is `auto` (picked and written by the step) or `editor:<user>`
+(taken from the editor's queue, `spotlight_queue`; `raw` is the text as
+saved)."""
 
 
 def digest_spotlights_schema() raises -> Schema:

@@ -20,8 +20,9 @@ from fetch import raw_file
 from incidental import is_incidental
 from jscan import Range, field, micros_to_iso, text
 from lake import json_quote, try_load
-from model import libraries
+from model import Library, libraries
 from overview import Builder
+from spotlight_queue import Queued
 
 comptime SITE = "https://mojourney.dev"
 comptime MIN_COMMITS = 3
@@ -110,61 +111,112 @@ def rank(mut cands: List[Candidate]):
             j -= 1
 
 
-def candidates(start: Int64, used: Dict[String, Bool]) raises -> List[Candidate]:
-    """The libraries that may be the spotlight of the week whose Monday
-    00:00 UTC is `start` (seconds since the epoch), best first; `used` holds
-    the lowercased names earlier spotlights had, which are left out."""
-    var first_day = Int(start // 86400)
-    var last_day = first_day + 6
-    var lo = start * 1_000_000
-    var hi = (start + 7 * 86400) * 1_000_000
-    var b = Builder(last_day + 1)
-    var libs = libraries(b)
-    var name_of = Dict[String, String]()
-    var lib_at = Dict[String, Int]()
-    for i in range(len(libs)):
-        ref l = libs[i]
-        lib_at[l.repo] = i
-        name_of[l.repo.lower()] = l.repo
-        for ref a in l.aliases:
-            name_of[a.lower()] = l.repo
+struct WeekData(Movable):
+    """What the census says about the libraries over seven days: the
+    libraries, by current name, and each one's commits and stars gained."""
 
-    # The week's commits, by current name.
-    var counts = Dict[String, Int]()
-    var subjects = Dict[String, List[String]]()
-    var subject_at = Dict[String, List[Int64]]()
-    var t = try_load("mojo", "commits")
-    if t:
-        for bt in t.value().scan().select(["repo", "committed_at", "subject"]).to_batches():
-            var c_repo = col(bt, "repo")
-            var c_at = col(bt, "committed_at")
-            var c_subject = col(bt, "subject")
-            for r in range(bt.num_rows):
-                var at = i64_at(bt.column(c_at), r)
-                if at < lo or at >= hi:
-                    continue
-                var key = str_at(bt.column(c_repo), r).lower()
-                if key not in name_of:
-                    continue
-                var cur = name_of[key]
-                counts[cur] = counts.get(cur, 0) + 1
-                if cur not in subjects:
-                    subjects[cur] = List[String]()
-                    subject_at[cur] = List[Int64]()
-                subjects[cur].append(str_at(bt.column(c_subject), r))
-                subject_at[cur].append(at)
+    var libs: List[Library]
+    var lib_at: Dict[String, Int]
+    """A library's index in `libs`, by current name."""
+    var name_of: Dict[String, String]
+    """Current name by any lowercased name a library had."""
+    var counts: Dict[String, Int]
+    var subjects: Dict[String, List[String]]
+    var subject_at: Dict[String, List[Int64]]
+    var gained: Dict[String, Int64]
 
-    var gained = Dict[String, Int64]()
-    var days = Dict[Int, Bool]()
-    for e in _week_activity(first_day, last_day, days).items():
-        var key = e.key.lower()
-        if key in name_of and e.value.stars > 0:
-            var cur = name_of[key]
-            gained[cur] = gained.get(cur, 0) + e.value.stars
+    def __init__(out self, var libs: List[Library], start: Int64) raises:
+        """The seven days from `start` (seconds since the epoch, a Monday
+        00:00 UTC for an issue's week); `libs` is `model.libraries`."""
+        self.libs = libs^
+        self.lib_at = Dict[String, Int]()
+        self.name_of = Dict[String, String]()
+        self.counts = Dict[String, Int]()
+        self.subjects = Dict[String, List[String]]()
+        self.subject_at = Dict[String, List[Int64]]()
+        self.gained = Dict[String, Int64]()
+        for i in range(len(self.libs)):
+            ref l = self.libs[i]
+            self.lib_at[l.repo] = i
+            self.name_of[l.repo.lower()] = l.repo
+            for ref a in l.aliases:
+                self.name_of[a.lower()] = l.repo
+        var first_day = Int(start // 86400)
+        var lo = start * 1_000_000
+        var hi = (start + 7 * 86400) * 1_000_000
+        var t = try_load("mojo", "commits")
+        if t:
+            for bt in t.value().scan().select(["repo", "committed_at", "subject"]).to_batches():
+                var c_repo = col(bt, "repo")
+                var c_at = col(bt, "committed_at")
+                var c_subject = col(bt, "subject")
+                for r in range(bt.num_rows):
+                    var at = i64_at(bt.column(c_at), r)
+                    if at < lo or at >= hi:
+                        continue
+                    var key = str_at(bt.column(c_repo), r).lower()
+                    if key not in self.name_of:
+                        continue
+                    var cur = self.name_of[key]
+                    self.counts[cur] = self.counts.get(cur, 0) + 1
+                    if cur not in self.subjects:
+                        self.subjects[cur] = List[String]()
+                        self.subject_at[cur] = List[Int64]()
+                    self.subjects[cur].append(str_at(bt.column(c_subject), r))
+                    self.subject_at[cur].append(at)
+        var days = Dict[Int, Bool]()
+        for e in _week_activity(first_day, first_day + 6, days).items():
+            var key = e.key.lower()
+            if key in self.name_of and e.value.stars > 0:
+                var cur = self.name_of[key]
+                self.gained[cur] = self.gained.get(cur, 0) + e.value.stars
 
+    def current(self, repo: String) -> String:
+        """`repo`'s current name, or "" when it isn't a library."""
+        var key = repo.lower()
+        if key in self.name_of:
+            try:
+                return self.name_of[key]
+            except:
+                pass
+        return String()
+
+    def candidate(self, repo: String) raises -> Optional[Candidate]:
+        """`repo` (any name it had) as a `Candidate`, whatever its numbers;
+        none when it isn't a library."""
+        var cur = self.current(repo)
+        if not cur:
+            return None
+        ref l = self.libs[self.lib_at[cur]]
+        var n = self.counts.get(cur, 0)
+        var g = self.gained.get(cur, 0)
+        var subs = List[String]()
+        if cur in self.subjects:
+            subs = _newest(self.subjects[cur], self.subject_at[cur])
+        return Candidate(
+            l.repo, String(l.description.strip()), l.stars, g, n, subs^, l.license,
+            l.mojo_version, l.first_commit, l.commits, l.mojo_lines, len(l.used_by),
+            l.topics.copy(), Int64(min(n, COMMITS_CAP)) + 2 * g,
+        )
+
+
+def is_used(l: Library, used: Dict[String, Bool]) -> Bool:
+    """Whether `l`, under any of its names, is in `used` (lowercased)."""
+    if l.repo.lower() in used:
+        return True
+    for ref a in l.aliases:
+        if a.lower() in used:
+            return True
+    return False
+
+
+def candidates(d: WeekData, used: Dict[String, Bool]) raises -> List[Candidate]:
+    """The libraries that may be the week's spotlight, best first; `used`
+    holds the lowercased names earlier spotlights had, which are left
+    out."""
     var out = List[Candidate]()
-    for e in counts.items():
-        ref l = libs[lib_at[e.key]]
+    for e in d.counts.items():
+        ref l = d.libs[d.lib_at[e.key]]
         if (
             e.value < MIN_COMMITS
             or l.stars < MIN_STARS
@@ -173,23 +225,39 @@ def candidates(start: Int64, used: Dict[String, Bool]) raises -> List[Candidate]
             or String(l.description.strip()).byte_length() == 0
             or owner_left_out(l.repo)
             or is_incidental(l.found_by, l.mojo_lines, l.commits)
+            or is_used(l, used)
         ):
             continue
-        var was_used = l.repo.lower() in used
-        for ref a in l.aliases:
-            if a.lower() in used:
-                was_used = True
-        if was_used:
-            continue
-        var g = gained.get(l.repo, 0)
-        out.append(Candidate(
-            l.repo, String(l.description.strip()), l.stars, g, e.value,
-            _newest(subjects[e.key], subject_at[e.key]), l.license, l.mojo_version,
-            l.first_commit, l.commits, l.mojo_lines, len(l.used_by), l.topics.copy(),
-            Int64(min(e.value, COMMITS_CAP)) + 2 * g,
-        ))
+        out.append(d.candidate(l.repo).value().copy())
     rank(out)
     return out^
+
+
+def pick_queued(queue: List[Queued], d: WeekData, used: Dict[String, Bool]) -> Int:
+    """The index in `queue` (in its order, `spotlight_queue.sort_queue`) of
+    the entry the week takes: the first with a priority above 0, some text,
+    and a library in the census that no week has had; -1 for none."""
+    for i in range(len(queue)):
+        ref q = queue[i]
+        if q.priority <= 0 or words(q.text) == 0:
+            continue
+        var cur = d.current(q.repo)
+        if not cur:
+            continue
+        try:
+            if is_used(d.libs[d.lib_at[cur]], used):
+                continue
+        except:
+            continue
+        return i
+    return -1
+
+
+def week_data(start: Int64) raises -> WeekData:
+    """`WeekData` for the week from `start`, with the libraries as of its
+    end."""
+    var b = Builder(Int(start // 86400) + 7)
+    return WeekData(libraries(b), start)
 
 
 def _newest(subjects: List[String], at: List[Int64]) -> List[String]:

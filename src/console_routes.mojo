@@ -14,6 +14,9 @@ from console_ai import llms_full_response, llms_response, robots, sitemap_respon
 from console_badge import MOJO, USED_BY, BadgeSite
 from console_api import index_json, overview_json, repo_json, search_json, versions_json
 from console_cache import Cache
+from std.memory.alloc import unsafe_alloc
+
+from console_editor import DraftJobs, ADD, EDIT, EDIT_POST, LOGIN, LOGIN_FORM, LOGOUT, QUEUE, QUEUE_POST, EditorSite
 from console_how import HowSite, changelog, optimizations
 from console_layout import EDGE_CACHE, _empty, _page
 from console_list import repos_page, search
@@ -147,11 +150,13 @@ def _moved_to_migrations(req: Request) raises -> Response:
     return redirect("/migrations", 301)
 
 
-def console_router(cache: Int, checks: Int, model: Int, live: Int, mcp: Int = 0) raises -> Router:
+def console_router(cache: Int, checks: Int, model: Int, live: Int, mcp: Int = 0, drafts: Int = 0) raises -> Router:
     """Every route of the console. `cache`, `checks`, `model` and `live` are
     the addresses of the `Swap[Cache]`, `Swap[CheckRun]`, `Swap[QueryModel]`
     and `Swap[LiveData]`, which outlive the router; `mcp` is the
-    `console_mcp.McpState`'s (0 for a new one that sends no events).
+    `console_mcp.McpState`'s (0 for a new one that sends no events) and
+    `drafts` the `console_editor.DraftJobs`'s (0: the editor's drafts are
+    asked for but nothing writes them, as in the tests).
     `console_pages` lists the same pages for /llms.txt and the sitemap;
     test_console_routes checks the two agree."""
     var r = Router()
@@ -186,6 +191,20 @@ def console_router(cache: Int, checks: Int, model: Int, live: Int, mcp: Int = 0)
     r.get("/robots.txt", robots)
     r.get("/ai", ai_page)
     r.get("/.well-known/mcp-registry-auth", registry_auth)
+    # The editor (console_editor): the spotlight queue, behind the morca UI's login.
+    var dj = drafts
+    if dj == 0:
+        var p = unsafe_alloc[DraftJobs](1)
+        p.unsafe_write(DraftJobs(cache))
+        dj = Int(p)
+    r.get("/editor/login", EditorSite(cache, dj, LOGIN_FORM))
+    r.post("/editor/login", EditorSite(cache, dj, LOGIN))
+    r.post("/editor/logout", EditorSite(cache, dj, LOGOUT))
+    r.get("/editor/spotlights", EditorSite(cache, dj, QUEUE))
+    r.post("/editor/spotlights", EditorSite(cache, dj, QUEUE_POST))
+    r.get("/editor/spotlight", EditorSite(cache, dj, ADD))
+    r.get("/editor/spotlight/:owner/:name", EditorSite(cache, dj, EDIT))
+    r.post("/editor/spotlight/:owner/:name", EditorSite(cache, dj, EDIT_POST))
     # MCP's Streamable HTTP: POST only, so a GET gets the router's 405.
     r.post("/mcp", McpSite(cache, model, mcp if mcp != 0 else new_mcp_state(String())))
     return r^

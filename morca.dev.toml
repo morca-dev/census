@@ -144,3 +144,11 @@ cpus = "auto"
 [pipelines.activity_watch]
 enabled = false
 memory_gb = "auto..1"
+
+# The console, as in morca.toml but without the PostHog key: the dev
+# stack's hetzner.env has none, so its pages send no analytics.
+[apps.console]
+port = 8080
+lake = true
+env = { CONSOLE_UI_URL = "http://ui:8270" }
+secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key" }
