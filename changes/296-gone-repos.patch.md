@@ -1,1 +1,0 @@
-- **Repos GitHub no longer has**: a deleted, private or blocked repo's page says "GitHub says gone" reliably and links nothing on GitHub (commits stay listed, unlinked, with the reason on hover), and the home page's tables and the repo lists mark it `gone`. (#296)
