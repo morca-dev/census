@@ -23,7 +23,7 @@ from querymodel import Related, related
 from search import names_score, url_decode, url_encode
 
 from console_cache import Cache
-from console_layout import _age, _chips, _empty, _help, _n, _now_days, _or_dash, _page
+from console_layout import _age, _chips, _empty, _gone_mark, _help, _n, _now_days, _or_dash, _page
 from console_pages import page_json, page_line
 
 
@@ -64,7 +64,7 @@ def _libs_table(
         var lines = _n(l.mojo_lines) if l.commits > 0 else String("<span class=mute>not read</span>")
         h.write(
             "<tr><td><a class=repo href='/repos/", html_escape(l.repo), "'>", html_escape(l.repo),
-            "</a>", _chips(l.topics), "</td><td class=num>", lines, "</td><td class=num>",
+            "</a>", _gone_mark(l.state), _chips(l.topics), "</td><td class=num>", lines, "</td><td class=num>",
             _n(l.mojo_files), "</td><td class=num>", l.commits, "</td>",
             String("<td class=num>", c30[i], "</td>") if len(c30) > 0 else String(), "<td>",
             _age(l.created_at, today), "</td><td>", day(l.created_at),
@@ -365,7 +365,7 @@ def _meaning_table(c: Cache, rel: List[Related]) -> String:
         var cat = c.categories[r.index] if r.index < len(c.categories) else String()
         h.write(
             "<tr><td><a class=repo href='/repos/", html_escape(l.repo), "'>", html_escape(l.repo),
-            "</a></td><td class=soft>", _or_dash(l.description), "</td><td>",
+            "</a>", _gone_mark(l.state), "</td><td class=soft>", _or_dash(l.description), "</td><td>",
             _or_dash(category_title(cat) if cat.byte_length() > 0 else String()),
             "</td><td class=num>", Int(r.score * 100 + 0.5), "%</td></tr>",
         )

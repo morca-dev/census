@@ -434,6 +434,35 @@ def test_repo_tabs() raises:
     assert_false("Issues <span class=mute>&middot; 0" in other)
 
 
+def test_gone_repo() raises:
+    # GitHub no longer has acme/tomlkit: its page links nothing on GitHub,
+    # each commit says so on hover, and the home page's tables mark it.
+    var c = _with_history()
+    c.libs[0].state = "gone"
+    c.ov.repos = len(c.libs)
+    c.starred = ["acme/tomlkit"]
+    c.starred_stars = [12]
+    c.starred_gain = [4]
+    c.starred_forks = [3]
+    c.starred_used_by = [1]
+    c.active_repos = ["acme/tomlkit", "acme/http"]
+    c.active_commits = [4, 1]
+    c.active_lines = [10, 0]
+    var r = _router_of(c^)
+    var page = _body(_get(r, "/repos/acme/tomlkit"))
+    assert_false("https://github.com/acme/tomlkit" in page)
+    assert_true("GitHub says <strong>gone</strong>" in page)
+    assert_true("<span class='mono gone' title='GitHub no longer has this repository" in page)
+    var live = _body(_get(r, "/repos/acme/http"))
+    assert_true("href='https://github.com/acme/http' rel=noopener>GitHub &#8599;</a>" in live)
+    var home = _body(_get(r, "/"))
+    var mark = "acme/tomlkit</a> <span class='chip gone' title='GitHub no longer has this repository"
+    assert_true(home.count(mark) == 2, String(home.count(mark)))
+    assert_true("acme/http</a></td>" in home)
+    var lst = _body(_get(r, "/repos"))
+    assert_true("acme/tomlkit</a> <span class='chip gone'" in lst)
+
+
 def test_repo_json_over_time() raises:
     var r = _router_of(_with_history())
     var j = _body(_get(r, "/api/repos/acme/tomlkit"))

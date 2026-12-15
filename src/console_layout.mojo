@@ -9,6 +9,7 @@ from flare.http import Response, html_escape
 from morca.civil import now
 
 from analytics import posthog_snippet
+from model import gone_from_github
 from overview import month_label, month_of_days
 
 
@@ -49,6 +50,7 @@ td.month{font-weight:600;background:var(--surface)}
 .repo{font-weight:600}
 .mono{font-family:var(--mono);font-size:12.5px}
 .mute{color:var(--muted)}
+.gone{color:var(--muted);cursor:help}.chip.gone{margin-left:6px}
 .empty{background:var(--surface);border:1px dashed var(--border-strong);border-radius:var(--radius);padding:44px 24px;text-align:center;color:var(--muted)}
 .empty strong{display:block;color:var(--text);font-size:17px;margin-bottom:6px}
 .empty p{margin:0 auto;max-width:54ch}
@@ -210,6 +212,19 @@ comptime SUBTITLE = "the Mojo ecosystem census"
 comptime SITE_URL = "https://mojourney.dev"
 comptime FEEDBACK = "https://github.com/morca-dev/census/issues"
 """Where the footer's Feedback link goes."""
+
+
+comptime GONE_TITLE = "GitHub no longer has this repository: it was deleted, made private or blocked"
+"""The hover text on a repository GitHub no longer serves (`gone_from_github`)."""
+
+
+def _gone_mark(state: String) -> String:
+    """After a repository's name in a table: a `gone` chip when GitHub no
+    longer serves it (mojo.repo_stats' latest `state` is gone or blocked),
+    else nothing."""
+    if not gone_from_github(state):
+        return String()
+    return String(" <span class='chip gone' title='", GONE_TITLE, "'>", state, "</span>")
 
 
 def census_version() -> String:

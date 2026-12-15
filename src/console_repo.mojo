@@ -7,7 +7,7 @@ from contributors import RepoContributors
 from days import day_text
 from deps import other_owners
 from incidental import incidental_why, is_incidental
-from model import Library, MonthActivity, Point, day
+from model import Library, MonthActivity, Point, day, gone_from_github
 from similar import Neighbor
 from categories import CATEGORIES_VERSION, VOTERS, category_title
 from committype import commit_type_keys, commit_type_title, has_subjects, typed_commits
@@ -18,7 +18,7 @@ from console_badge import badges_section
 from console_cache import Cache, RepoData
 from issues import IssueRow, RepoIssues
 from console_how import MORCA_UI
-from console_layout import _age, _chips, _empty, _help, _n, _now_days, _or_dash, _page, _this_month
+from console_layout import GONE_TITLE, _age, _chips, _empty, _help, _n, _now_days, _or_dash, _page, _this_month
 from console_migrations_body import _line_chart
 
 
@@ -420,6 +420,19 @@ def _category_stat(key: String) -> String:
     )
 
 
+def _gh_link(gh: String, path: String, text: String, cls: String = "") -> String:
+    """A link to `path` in the repository on GitHub (`gh`, its URL); when
+    `gh` is empty, because GitHub no longer has the repository, `text`
+    without a link, which says so on hover."""
+    var c = String(" class='", cls, "'") if cls.byte_length() > 0 else String()
+    if gh.byte_length() == 0:
+        return String(
+            "<span", String(" class='", cls, " gone'") if cls.byte_length() > 0 else String(" class=gone"),
+            " title='", GONE_TITLE, "'>", text, "</span>",
+        )
+    return String("<a", c, " href='", gh, path, "' rel=noopener>", text, "</a>")
+
+
 def _issue_rows(rows: List[IssueRow], gh: String, pr: Bool) -> String:
     var h = String(
         "<div class=tbl><table><thead><tr><th>#</th><th>Title</th><th>",
@@ -434,8 +447,8 @@ def _issue_rows(rows: List[IssueRow], gh: String, pr: Bool) -> String:
         for i in range(min(len(r.labels), 3)):
             labels.write(" <span class=chip>", html_escape(r.labels[i]), "</span>")
         h.write(
-            "<tr><td class=mono><a href='", gh, "/", "pull" if pr else "issues", "/", r.number,
-            "' rel=noopener>", r.number, "</a></td><td>", html_escape(r.title), "</td><td>",
+            "<tr><td class=mono>", _gh_link(gh, String("/", "pull" if pr else "issues", "/", r.number), String(r.number)),
+            "</td><td>", html_escape(r.title), "</td><td>",
             day(r.created_at if pr else r.updated_at), "</td><td>",
             state if pr else (labels if labels.byte_length() > 0 else String("<span class=mute>&ndash;</span>")),
             "</td><td class=num>", r.comments, "</td></tr>",
@@ -561,13 +574,15 @@ def repo_page(req: Request, c: Cache) raises -> Response:
         ref pts = data.pts
         ref ms = data.ms
         var today = _now_days()
-        var gh = String("https://github.com/", html_escape(repo))
+        var gone = gone_from_github(l.state)
+        var gh = String() if gone else String("https://github.com/", html_escape(repo))
         var h = String(
             "<div class=head><h1><span class=owner>", html_escape(req.param("owner")),
             " /</span> ", html_escape(req.param("name")), "</h1>",
             "<p class=desc>", html_escape(l.description), "</p>",
             _chips(l.topics, 100),
-            "<p class=meta><a href='", gh, "' rel=noopener>GitHub &#8599;</a> &middot; first seen in GH Archive ",
+            "<p class=meta>", _gh_link(gh, String(), String("GitHub") if gone else String("GitHub &#8599;")),
+            " &middot; first seen in GH Archive ",
             day(l.first_seen), " (", html_escape(l.found_by), ")",
             " &middot; ", _n(l.mojo_lines), " lines of Mojo in ", _n(l.mojo_files), " files at the last of ",
             l.commits, " commits (", day(l.first_commit), " to ", day(l.last_commit), ")",
@@ -618,13 +633,12 @@ def repo_page(req: Request, c: Cache) raises -> Response:
                 ref x = rels[i]
                 var commit = String("<span class=mute>&ndash;</span>")
                 if x.commit.byte_length() > 0:
-                    commit = String(
-                        "<a class=mono href='", gh, "/commit/", html_escape(x.commit), "' rel=noopener>",
-                        html_escape(String(x.commit[byte=:10])), "</a>",
+                    commit = _gh_link(
+                        gh, String("/commit/", html_escape(x.commit)), html_escape(String(x.commit[byte=:10])), "mono"
                     )
                 h.write(
-                    "<tr><td>", day(x.at), "</td><td class='mono soft'><a href='", gh, "/releases/tag/",
-                    html_escape(x.tag), "' rel=noopener>", html_escape(x.tag), "</a>",
+                    "<tr><td>", day(x.at), "</td><td class='mono soft'>",
+                    _gh_link(gh, String("/releases/tag/", html_escape(x.tag)), html_escape(x.tag)),
                     " <span class=chip>pre-release</span>" if x.prerelease else "",
                     "</td><td class=soft>", _or_dash(x.name), "</td><td>",
                     "GitHub release" if x.source == "release" else "git tag",
@@ -649,8 +663,8 @@ def repo_page(req: Request, c: Cache) raises -> Response:
                 h.write(
                     "<tr><td>", day(m.at), "</td><td>", html_escape(m.kind), "</td><td class=mono>",
                     _or_dash(m.from_value), "</td><td class=mono>", _or_dash(m.to_value),
-                    "</td><td><a class=mono href='", gh, "/commit/", html_escape(m.sha), "' rel=noopener>",
-                    html_escape(String(m.sha[byte=:10])), "</a></td></tr>",
+                    "</td><td>", _gh_link(gh, String("/commit/", html_escape(m.sha)), html_escape(String(m.sha[byte=:10])), "mono"),
+                    "</td></tr>",
                 )
             h.write("</tbody></table></div>")
         h.write("<h2>Commits</h2>")
@@ -675,9 +689,9 @@ def repo_page(req: Request, c: Cache) raises -> Response:
                 i -= 1
                 ref p = pts[i]
                 h.write(
-                    "<tr><td>", day(p.at), "</td><td><a class=mono href='", gh, "/commit/",
-                    html_escape(p.sha), "' rel=noopener>", html_escape(String(p.sha[byte=:10])),
-                    "</a></td>",
+                    "<tr><td>", day(p.at), "</td><td>",
+                    _gh_link(gh, String("/commit/", html_escape(p.sha)), html_escape(String(p.sha[byte=:10])), "mono"),
+                    "</td>",
                 )
                 if subjects:
                     h.write(

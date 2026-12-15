@@ -448,6 +448,10 @@ def _latest_stats(mut libs: List[Library], index: Dict[String, Int], names: Name
     var stats_table = try_load("mojo", "repo_stats")
     if not stats_table:
         return
+    # The day of the row each library's `state` came from: the newest row
+    # sets it, even one without numbers (gone, blocked), which leaves
+    # `stats_as_of` where it was.
+    var state_as_of = Dict[Int, Int64]()
     for b in stats_table.value().scan().to_batches():
         var c_repo = col(b, "repo")
         var c_as_of = col(b, "as_of")
@@ -465,14 +469,17 @@ def _latest_stats(mut libs: List[Library], index: Dict[String, Int], names: Name
             var repo = names.canon(str_at(b.column(c_repo), r))
             if repo not in index:
                 continue
-            ref l = libs[index[repo]]
-            var as_of = i32_at(b.column(c_as_of), r)
-            if as_of < l.stats_as_of:
-                continue
-            l.state = str_at(b.column(c_state), r)
-            l.renamed_to = str_at(b.column(c_new), r)
+            var at = index[repo]
+            ref l = libs[at]
+            var as_of = Int64(i32_at(b.column(c_as_of), r))
+            if as_of >= state_as_of.get(at, Int64(-1)):
+                state_as_of[at] = as_of
+                l.state = str_at(b.column(c_state), r)
+                l.renamed_to = str_at(b.column(c_new), r)
             if not is_valid(b.column(c_stars), r):
                 continue  # gone, blocked: keep the numbers from before
+            if as_of < l.stats_as_of:
+                continue
             l.stats_as_of = as_of
             l.stars = i64_at(b.column(c_stars), r)
             l.forks = i64_at(b.column(c_forks), r)
@@ -486,6 +493,13 @@ def _latest_stats(mut libs: List[Library], index: Dict[String, Int], names: Name
             var lic = str_at(b.column(c_lic), r)
             if lic.byte_length() > 0:
                 l.license = lic
+
+
+def gone_from_github(state: String) -> Bool:
+    """Whether mojo.repo_stats' latest `state` for a repository says GitHub
+    no longer serves it (`gone`: 404 or 410; `blocked`: 451), so links into
+    it on GitHub lead nowhere."""
+    return state == "gone" or state == "blocked"
 
 
 @fieldwise_init

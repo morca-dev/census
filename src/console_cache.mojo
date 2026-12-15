@@ -469,6 +469,14 @@ struct Cache(Movable):
         """The current name of a repo `repo` is an old name of, or ""."""
         return self.moved.get(repo.lower(), String())
 
+    def state_of(self, repo: String) -> String:
+        """mojo.repo_stats' latest `state` for a library (`ok`, `gone`, ...),
+        or "" for a repository that isn't one."""
+        for ref l in self.libs:
+            if l.repo == repo:
+                return l.state
+        return String()
+
     def find(self, repo: String) -> Optional[Library]:
         for ref l in self.libs:
             if l.repo == repo:
