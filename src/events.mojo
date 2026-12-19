@@ -26,7 +26,7 @@ from days import days_of
 from fetch import Download
 from deflate import MARGIN, GzipReader, InflateStatus
 from gzstream import GzInput, Whole
-from hourindex import HourIndex, write_index
+from hourindex import HOUR_MICROS, HourIndex, write_index
 from retry import env_int
 from jscan import Range, find_newline, scan_event, text, timestamp_micros
 
@@ -48,10 +48,21 @@ def keep_events() raises -> Bool:
     raise Error("GHARCHIVE_EVENTS: on or off, not ", v)
 
 
+def from_opendigger(day: String) -> Bool:
+    """Whether `day`'s hours come from OpenDigger's archive, which has the
+    names and format of GH Archive's and, since 2026-09-06, far more of
+    GitHub's events: `GHARCHIVE_OPENDIGGER_FROM` is the first such day
+    (`YYYY-MM-DD`); unset, none is."""
+    var first = String(getenv("GHARCHIVE_OPENDIGGER_FROM").strip())
+    return first.byte_length() > 0 and day >= first
+
+
 def hour_url(day: String, hour: Int) -> String:
-    """`https://data.gharchive.org/2025-09-15-16.json.gz`: hours aren't
-    zero-padded in GH Archive's names."""
+    """`https://data.gharchive.org/2025-09-15-16.json.gz`, or OpenDigger's
+    file of that name (`from_opendigger`): hours aren't zero-padded."""
     var base = getenv("GHARCHIVE_BASE", "https://data.gharchive.org")
+    if from_opendigger(day):
+        base = getenv("OPENDIGGER_BASE", "https://gharchive.open-digger.net")
     return String(base, "/", day, "-", hour, ".json.gz")
 
 
@@ -359,6 +370,7 @@ def decode_index[
     var wait_ns = 0
     var gz = GzipReader(CHUNK * 2)
     var p = EventParser(indexing, keep_rows)
+    p.index.file_hour = index.file_hour
     # `lo` is where the parser has got to in the decoder's output: lines
     # before it are done and can be dropped. Each round inflates up to about
     # CHUNK more bytes of what has arrived, parses the whole lines among
@@ -422,13 +434,16 @@ def decode_hour[
     candidates: Table,
     repo_hour: Table,
     releases: Table,
+    file_hour: Int64 = 0,
 ) raises -> DataFiles:
     """An hour's `.json.gz` into its files, uncommitted: the events through
     `events` if given, and the three index tables. Without `events`
     (`GHARCHIVE_EVENTS=off`) the parser builds only the index, from the
-    same parse, so the index files are the same as with it."""
+    same parse, so the index files are the same as with it. `file_hour` is
+    `HourIndex.file_hour`."""
     # No marker rows: the step commits the index a day at a time.
     var index = HourIndex()
+    index.file_hour = file_hour
     var out: DataFiles
     var timing: Timing
     if events:
@@ -462,6 +477,13 @@ def fetch_hour(
     `table`: `GHARCHIVE_EVENTS=off`) and the index tables'; returns them
     uncommitted."""
     var t0 = perf_counter_ns()
+    var file_hour = Int64(0)
+    if from_opendigger(day):
+        # The events table is partitioned by the events' own days, which an
+        # OpenDigger file has many of, so a day couldn't be replaced whole.
+        if table:
+            raise Error("OpenDigger's hours need GHARCHIVE_EVENTS=off")
+        file_hour = days_of(day) * 86_400_000_000 + Int64(hour) * HOUR_MICROS
     # The download starts on its own thread here and the decoding below
     # overlaps it (`timing.wait_ms` is the time the decoder waited on it).
     var dl = Download(hour_url(day, hour))
@@ -471,7 +493,7 @@ def fetch_hour(
     var w = Optional[TableWriter]()
     if table:
         w = TableWriter(table.value())
-    var out = decode_hour(dl, w^, candidates, repo_hour, releases)
+    var out = decode_hour(dl, w^, candidates, repo_hour, releases, file_hour)
     out.download_ms = dl.ms()
     out.total_ms = Int(perf_counter_ns() - t0) // 1_000_000
     return out^

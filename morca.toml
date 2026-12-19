@@ -59,7 +59,12 @@ fill_lag = "2h"
 # What the server runs: two fill runs at 2 and 2, four hours in flight on the
 # four cores (the CPU, not memory, is the limit, at 2.7 of 8 GB), and the raw
 # events off: the site and the mojo_* pipelines read only the derived tables.
-env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "off" }
+#
+# GHARCHIVE_OPENDIGGER_FROM: days from this one on are read from OpenDigger's
+# archive, since GH Archive now has few of GitHub's events. 2026-09-07 is the
+# first whole day OpenDigger has. A day already loaded stays as it is until it
+# is loaded again by hand. A day is about 12 GB to download (GH Archive's: 0.1).
+env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "off", GHARCHIVE_OPENDIGGER_FROM = "2026-09-07" }
 
 [pipelines.gharchive_index]
 # Paused on the server: with GHARCHIVE_EVENTS off it has no new raw events to

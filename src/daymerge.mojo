@@ -1,4 +1,4 @@
-"""A day of `gharchive.repo_hour` as one file.
+"""A day of `gharchive.repo_hour` as one file, or a few (`merge_groups`).
 
 The hour tasks each write their rows of the table, sorted by (repo, actor,
 hour). A dictionary needs many rows to pay for itself, and ~70k-100k rows an
@@ -17,6 +17,27 @@ from parquet import RecordBatch
 from hourindex import IndexFiles
 from lake import REPO_HOUR
 from sortrows import sorted_by_text
+
+
+comptime MERGE_ROWS = 2_500_000
+"""Rows merged into one file at most (unless an hour alone has more). A merge
+holds its rows in memory, about 0.6 GB a million: a GH Archive day (about 2
+million) is one file, an OpenDigger one (8 million, 4.4 GB at once) four."""
+
+
+def merge_groups(rows: List[Int], limit: Int = MERGE_ROWS) -> List[Int]:
+    """The group each hour's file is merged in, from 0, given the hours'
+    `rows`: hours in order, a new group when the next would pass `limit`."""
+    var out = List[Int]()
+    var group = 0
+    var held = 0
+    for n in rows:
+        if held > 0 and held + n > limit:
+            group += 1
+            held = 0
+        held += n
+        out.append(group)
+    return out^
 
 
 def merge_job(paths: List[String]) -> String:

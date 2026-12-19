@@ -31,7 +31,7 @@ max_runs = 1
 # against 3 grantable cores would hold the second fill run.
 memory_gb = "auto..6"
 # As morca.toml, without fills = "all", fill_order and fill_max_runs.
-env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "off" }
+env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "off", GHARCHIVE_OPENDIGGER_FROM = "2026-09-07" }
 
 [pipelines.gharchive_index]
 env = { DISTA_WORKER_SLOTS = "1" }

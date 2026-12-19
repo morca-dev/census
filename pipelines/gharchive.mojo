@@ -52,6 +52,13 @@ without it and the log names it; a 404 for a more recent hour still fails
 the day, since it may only be late. With the events on, a gap fails the day
 too, because a retry finds the committed hours by their position (#77).
 
+From the day `GHARCHIVE_OPENDIGGER_FROM` on (unset: none) the hours come
+from OpenDigger's archive (https://github.com/igrigorik/gharchive.org/issues/323),
+which has the same names and format and far more events: GH Archive has had
+few since 2026. Its files are 450-570 MB, and about two in five events in them are
+of an earlier day, which count in the file's hour instead
+(`HourIndex.file_hour`). It needs `GHARCHIVE_EVENTS=off`.
+
 `GHARCHIVE_HOURS` (`A-B` or `A,B,...`; default all 24) limits the hours, for
 trying it locally. `GHARCHIVE_FAIL_AFTER=k` (or `end`, after the index
 commits) makes the first attempt of a step fail after it committed k hours of
@@ -69,7 +76,7 @@ from morca.tables import DataFiles as FileEntries
 from morca.tables import Table, ensure_table, find_commit, load_dataset
 
 from datafiles import DataFiles
-from daymerge import merge_job, merge_repo_hour
+from daymerge import merge_groups, merge_job, merge_repo_hour
 from days import days_of
 from eventrows import HOUR_INDEX_MEMORY_MB, HOUR_MEMORY_MB
 from events import fetch_hour, hour_overdue, hour_url, keep_events, not_found, parse_hours
@@ -366,19 +373,34 @@ def load_day(mut ctx: Ctx, d: Day) raises -> Int64:
         per_hour.add(f.repo_hour)
         rel.add(f.releases)
     if not indexed and len(per_hour) > 1:
-        # The day's repo_hour rows as one file: a dictionary needs more rows
-        # than an hour has to pay for itself.
-        var paths = List[String]()
-        for f in per_hour.files():
-            paths.append(f.file_path)
-        var merging = rt.remote[MergeHours](merge_job(paths))
-        var merged = rt.get(merging)
-        rt.release(merging)
-        per_hour = merged.repo_hour.copy()
+        # The day's repo_hour rows as one file, or a few when they are many:
+        # a dictionary needs more rows than an hour has to pay for itself.
+        # One merge at a time, since memory is what limits them.
+        var hour_rows = List[Int]()
+        for ref f in idx:
+            hour_rows.append(f.repo_hour_rows)
+        var groups = merge_groups(hour_rows)
+        var before = len(per_hour)
+        var merged_rows = 0
+        var merge_ms = 0
+        per_hour = FileEntries()
+        for g in range(groups[len(groups) - 1] + 1):
+            var paths = List[String]()
+            for i in range(len(idx)):
+                if groups[i] == g:
+                    for f in idx[i].repo_hour.files():
+                        paths.append(f.file_path)
+            if len(paths) == 0:
+                continue
+            var merging = rt.remote[MergeHours](merge_job(paths))
+            var merged = rt.get(merging)
+            rt.release(merging)
+            per_hour.add(merged.repo_hour)
+            merged_rows += merged.repo_hour_rows
+            merge_ms += merged.write_ms
         ctx.log(String(
-            day, ": repo_hour merged from ", len(paths), " files to ",
-            len(per_hour), " (", merged.repo_hour_rows, " rows, ",
-            merged.write_ms, " ms)",
+            day, ": repo_hour merged from ", before, " files to ",
+            len(per_hour), " (", merged_rows, " rows, ", merge_ms, " ms)",
         ))
     if not indexed:
         _marker_if_empty(cand, day, 0, cand_t)
