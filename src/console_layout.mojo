@@ -6,14 +6,15 @@ chips."""
 from std.os import getenv
 
 from flare.http import Response, html_escape
-from orca.civil import now
+from morca.civil import now
 
 from analytics import posthog_snippet
+from model import gone_from_github
 from overview import month_label, month_of_days
 
 
 comptime STYLE = """
-.prose{max-width:72ch}.prose p,.prose li{line-height:1.6}.prose ul{padding-left:1.2em}.prose li{margin:6px 0}
+.prose{max-width:72ch}.issue-nav{display:flex;justify-content:space-between;gap:16px;margin:28px 0 0;padding-top:12px;border-top:1px solid var(--border);font-size:14px}.issue-nav .newer{text-align:right}.signup{margin:32px 0 16px;padding:16px 18px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)}.signup h2{margin:0 0 4px}.signup p{margin:0 0 10px}.signup form{display:flex;flex-wrap:wrap;gap:8px}.signup input{flex:1 1 220px;min-width:0;font:inherit;font-size:14px;color:var(--text);background:var(--bg);border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:7px 10px}.signup input:focus{outline:2px solid var(--lake);outline-offset:1px}.signup button{font:inherit;font-size:14px;font-weight:600;color:#fff;background:var(--ember);border:0;border-radius:var(--radius-sm);padding:7px 16px;cursor:pointer}.signup button:hover{filter:brightness(1.08)}pre.cmd{margin:8px 0 16px;padding:10px 12px;background:var(--bg-alt);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}.prose p,.prose li{line-height:1.6}.copy{font:inherit;font-size:12px;padding:4px 10px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:transparent;color:var(--muted);cursor:pointer}.prose ul{padding-left:1.2em}.prose li{margin:6px 0}
 *{box-sizing:border-box}
 :root{color-scheme:light;--bg:#fbf9f7;--bg-alt:#f4f0ec;--surface:#fff;--surface-2:#f8f5f2;--border:#e3dcd4;--border-strong:#cfc5ba;--text:#17151a;--muted:#6b645d;--faint:#948c84;--ember:#c33c10;--ember-wash:#fdefe7;--lake:#0d6a70;--c0:#2b6cb0;--c1:#c33c10;--c2:#0d8a5a;--c3:#8e44ad;--c4:#a16207;--c5:#5b6770;--c6:#0e7490;--c7:#be185d;--c8:#4d7c0f;--c9:#0369a1;--shadow:0 1px 2px rgb(23 21 26 / .04),0 8px 24px -12px rgb(23 21 26 / .12);--radius:10px;--radius-sm:6px;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0e0d11;--bg-alt:#131218;--surface:#17161d;--surface-2:#1c1b23;--border:#2a2833;--border-strong:#3d3a48;--text:#eeeae4;--muted:#a49d95;--faint:#7b746d;--ember:#ff7a45;--ember-wash:#2a1710;--lake:#4ecdc4;--c0:#6aa9ff;--c1:#ff7a45;--c2:#4ecdc4;--c3:#c39bf0;--c4:#e3b341;--c5:#a9b4bd;--c6:#5ad1e6;--c7:#f472b6;--c8:#a3d95f;--c9:#7dd3fc;--shadow:0 1px 2px rgb(0 0 0 / .4),0 8px 24px -12px rgb(0 0 0 / .6)}}
@@ -49,6 +50,7 @@ td.month{font-weight:600;background:var(--surface)}
 .repo{font-weight:600}
 .mono{font-family:var(--mono);font-size:12.5px}
 .mute{color:var(--muted)}
+.gone{color:var(--muted);cursor:help}.chip.gone{margin-left:6px}
 .empty{background:var(--surface);border:1px dashed var(--border-strong);border-radius:var(--radius);padding:44px 24px;text-align:center;color:var(--muted)}
 .empty strong{display:block;color:var(--text);font-size:17px;margin-bottom:6px}
 .empty p{margin:0 auto;max-width:54ch}
@@ -82,7 +84,8 @@ footer .notice{flex-basis:100%;max-width:none;color:var(--ember)}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin:0 0 24px;overflow-x:auto}
 .tabs a{color:var(--muted);padding:8px 14px;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
 .tabs a:hover{color:var(--text);text-decoration:none}
-.tabs a[aria-current=page]{color:var(--text);border-bottom-color:var(--ember);font-weight:600}
+.tabs a[aria-current=page],.tabs a[aria-selected=true]{color:var(--text);border-bottom-color:var(--ember);font-weight:600}
+.tabbar{display:flex;align-items:center;gap:8px;margin:0 0 16px}.tabbar .tabs{flex:1;margin:0}
 td.what{white-space:normal;min-width:30ch}
 .card text{fill:var(--muted);font:11px var(--mono)}
 .card .grid{stroke:var(--border);stroke-width:1}
@@ -152,6 +155,10 @@ comptime MARK = (
 """The tab icon's amber square with three white bars: reads on both themes."""
 
 comptime HELP_JS = (
+    # The editor's links (console_editor), hidden unless its hint cookie says
+    # someone logged in here: the pages are the same for everyone at the edge.
+    "<script>if(document.cookie.split('; ').indexOf('census_editor_hint=1')>=0)"
+    "document.querySelectorAll('.editor-link').forEach(a=>{a.hidden=false})</script>"
     "<script>(()=>{const hs=[];"
     "const place=p=>{p.style.left='';const w=document.documentElement.clientWidth,"
     "r=p.getBoundingClientRect();let d=0;if(r.right>w-8)d=r.right-(w-8);if(r.left-d<8)d=r.left-8;"
@@ -181,16 +188,23 @@ def _help(id: String, label: String, text: String) -> String:
     content only) in a popover; `label` names what it explains for screen
     readers, and `id` must be unique on the page."""
     return String(
-        "<span class=hq><button type=button class=help aria-expanded=false aria-controls='", id,
-        "' aria-describedby='", id, "' aria-label='About ", html_escape(label), "'>?</button>",
-        "<span class=pop id='", id, "' role=tooltip hidden>", text, "</span></span>",
+        "<span class=hq><button type=button class=help aria-expanded=false aria-controls='",
+        id,
+        "' aria-describedby='",
+        id,
+        "' aria-label='About ",
+        html_escape(label),
+        "'>?</button>",
+        "<span class=pop id='",
+        id,
+        "' role=tooltip hidden>",
+        text,
+        "</span></span>",
     )
 
 
 def _nav(href: String, label: String, current: Bool) -> String:
-    return String(
-        "<a href='", href, "'", " aria-current=page" if current else "", ">", label, "</a>"
-    )
+    return String("<a href='", href, "'", " aria-current=page" if current else "", ">", label, "</a>")
 
 
 comptime BRAND = "Mojourney"
@@ -200,14 +214,27 @@ comptime FEEDBACK = "https://github.com/morca-dev/census/issues"
 """Where the footer's Feedback link goes."""
 
 
+comptime GONE_TITLE = "GitHub no longer has this repository: it was deleted, made private or blocked"
+"""The hover text on a repository GitHub no longer serves (`gone_from_github`)."""
+
+
+def _gone_mark(state: String) -> String:
+    """After a repository's name in a table: a `gone` chip when GitHub no
+    longer serves it (mojo.repo_stats' latest `state` is gone or blocked),
+    else nothing."""
+    if not gone_from_github(state):
+        return String()
+    return String(" <span class='chip gone' title='", GONE_TITLE, "'>", state, "</span>")
+
+
 def census_version() -> String:
     """The release the console is (`1.2.0`, from CENSUS_VERSION, set on a
-    release image), else `dev <commit>` (ORCA_COMMIT), else `dev`."""
+    release image), else `dev <commit>` (MORCA_COMMIT), else `dev`."""
     var raw = getenv("CENSUS_VERSION")
     var v = String(raw[byte=1:]) if raw.startswith("v") else raw
     if v:
         return v
-    var c = getenv("ORCA_COMMIT")
+    var c = getenv("MORCA_COMMIT")
     if c:
         return String("dev ", c[byte = : min(7, c.byte_length())])
     return String("dev")
@@ -215,18 +242,17 @@ def census_version() -> String:
 
 def _version_link() -> String:
     var v = census_version()
-    var commit = getenv("ORCA_COMMIT")
+    var commit = getenv("MORCA_COMMIT")
     return String(
         "<a class=ver href='/how/changelog' title='",
         html_escape(String("commit ", commit) if commit else String("this build")),
-        "'>", html_escape(v), "</a>",
+        "'>",
+        html_escape(v),
+        "</a>",
     )
 
 
-comptime EDGE_CACHE = (
-    "public, max-age=60, s-maxage=1800, stale-while-revalidate=60,"
-    " stale-if-error=86400"
-)
+comptime EDGE_CACHE = "public, max-age=60, s-maxage=1800, stale-while-revalidate=60, stale-if-error=86400"
 """Cache-Control of a page or JSON answer: a minute in the browser, 30 minutes
 at Cloudflare's edge (the refresher's period; a cache rule for mojourney.dev
 must make HTML eligible for caching: README, "Edge caching"). Past that the
@@ -242,41 +268,80 @@ comptime DESCRIPTION = (
 
 
 def _page(
-    title: String, var body: String, section: String, q: String = ""
+    title: String,
+    var body: String,
+    section: String,
+    q: String = "",
+    description: String = "",
+    alternate: String = "",
 ) raises -> Response:
-    """The page around `body`; `section` is `repos`, `migrations` or `how`, the
+    """The page around `body`; `section` is `repos`, `migrations`, `live`, `weekly`, `how` or `ai`, the
     nav entry to light up (none for the overview and search); `q` fills the search box. An empty `title` is the
-    home page, titled with the brand alone; others read "<title> · Mojourney"."""
+    home page, titled with the brand alone; others read "<title> · Mojourney".
+    `description` is its meta description (`DESCRIPTION` when empty, most from
+    `console_pages`) and `alternate` the URL of its JSON, if it has one."""
     var full = String(BRAND, ": ", SUBTITLE) if title == "" else String(title, " · ", BRAND)
     var h = String(
-        "<!doctype html><html lang=en><head><meta charset=utf-8>"
-        "<link rel=icon href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23b45309'/%3E%3Crect x='3' y='8' width='2.5' height='5' fill='%23fff'/%3E%3Crect x='6.75' y='4' width='2.5' height='9' fill='%23fff'/%3E%3Crect x='10.5' y='6' width='2.5' height='7' fill='%23fff'/%3E%3C/svg%3E\">",
+        (
+            '<!doctype html><html lang=en><head><meta charset=utf-8><link rel=icon href="data:image/svg+xml,%3Csvg'
+            " xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3'"
+            " fill='%23b45309'/%3E%3Crect x='3' y='8' width='2.5' height='5' fill='%23fff'/%3E%3Crect x='6.75' y='4'"
+            " width='2.5' height='9' fill='%23fff'/%3E%3Crect x='10.5' y='6' width='2.5' height='7'"
+            " fill='%23fff'/%3E%3C/svg%3E\">"
+        ),
         "<meta name=viewport content='width=device-width,initial-scale=1'>",
         "<meta name=color-scheme content='light dark'>",
-        "<meta name=description content='", html_escape(DESCRIPTION), "'>",
-        "<title>", html_escape(full), "</title><style>", STYLE, "</style>",
+        "<meta name=description content='",
+        html_escape(description if description else String(DESCRIPTION)),
+        "'>",
+        String(
+            "<link rel=alternate type=application/json href='", html_escape(alternate), "'>"
+        ) if alternate else String(),
+        "<title>",
+        html_escape(full),
+        "</title><style>",
+        STYLE,
+        "</style>",
         posthog_snippet(getenv("POSTHOG_KEY"), "mojourney"),
         "</head><body>",
-        "<header class=top><div class=wrap><a class=brand href='/'>", MARK, BRAND, "</a>",
+        "<header class=top><div class=wrap><a class=brand href='/'>",
+        MARK,
+        BRAND,
+        "</a>",
         "<form class=search action='/search' role=search><input type=search name=q value='",
-        html_escape(q), "' placeholder='Search repos' aria-label='Search repos'",
+        html_escape(q),
+        "' placeholder='Search repos' aria-label='Search repos'",
         " autocomplete=off></form>",
-        "<nav>", _nav("/repos", "Repos", section == "repos"),
+        "<nav>",
+        _nav("/repos", "Repos", section == "repos"),
         _nav("/migrations", "Migrations", section == "migrations"),
         _nav("/live", "Live", section == "live"),
+        _nav("/weekly", "Weekly", section == "weekly"),
         _nav("/how", "How it works", section == "how"),
         "<span class=sep aria-hidden=true></span>",
-        "<a href='https://orca.mojourney.dev' rel=noopener title='The pipelines that build this census'>orca<span class=arrow> &#8599;</span></a><a href='https://mlake.dev' rel=noopener>mlake.dev<span class=arrow> &#8599;</span></a></nav></div></header>",
-        "<main><div class=wrap>", body, "</div></main>",
+        (
+            "<a href='https://orca.mojourney.dev' rel=noopener title='The pipelines that build this census'>morca<span"
+            " class=arrow> &#8599;</span></a><a href='https://mlake.dev' rel=noopener>mlake.dev<span class=arrow>"
+            " &#8599;</span></a></nav></div></header>"
+        ),
+        "<main><div class=wrap>",
+        body,
+        "</div></main>",
         "<footer><div class=wrap><p>An independent project; Mojo is a trademark of Modular Inc.",
         " Data from <a href='https://www.gharchive.org' rel=noopener>GH Archive</a>, read by the",
-        " mojo-census pipelines on <a href='https://orca.mojourney.dev' rel=noopener>orca</a>: the hour's",
+        " mojo-census pipelines on <a href='https://orca.mojourney.dev' rel=noopener>morca</a>: the hour's",
         " public GitHub events, the repositories with Mojo in them, and what their lock files",
         " say at each commit.</p>",
         "<nav><a href='https://mlake.dev' rel=noopener>mlake.dev</a>",
-        "<a href='", FEEDBACK, "' rel=noopener>Feedback</a>",
+        "<a href='",
+        FEEDBACK,
+        "' rel=noopener>Feedback</a>",
         "<a href='https://github.com/morca-dev' rel=noopener>GitHub</a>",
-        "<a href='/api/repos'>JSON</a>", _version_link(), "</nav></div></footer>", HELP_JS, "</body></html>",
+        "<a href='/ai'>Use with AI</a><a href='/api/repos'>JSON</a>",
+        _version_link(),
+        "</nav></div></footer>",
+        HELP_JS,
+        "</body></html>",
     )
     var resp = Response(status=200, reason="OK", body=List[UInt8](h.as_bytes()))
     resp.headers.set("Content-Type", "text/html; charset=utf-8")
@@ -340,8 +405,11 @@ def _chips(topics: List[String], limit: Int = 6) -> String:
     var h = String("<div class=chips>")
     for i in range(min(len(topics), limit)):
         h.write(
-            "<a class=chip href='/search?q=", html_escape(topics[i]), "'>",
-            html_escape(topics[i]), "</a>",
+            "<a class=chip href='/search?q=",
+            html_escape(topics[i]),
+            "'>",
+            html_escape(topics[i]),
+            "</a>",
         )
     if len(topics) > limit:
         h.write("<span class=chip>+", len(topics) - limit, "</span>")

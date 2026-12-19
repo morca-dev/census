@@ -1,9 +1,9 @@
 """The console's home page (`/`): the headline cards, the repos per Mojo
-version as donuts, the growth curves, Rising, Most active and Most depended
+version as donuts, the growth curves, Rising, Most stars, Most active and Most depended
 on."""
 
 from flare.http import Request, Response, html_escape, internal_error, redirect
-from orca.civil import now
+from morca.civil import now
 
 from charts import compact, compact_bytes, donut, line_chart
 from days import day_text
@@ -21,9 +21,10 @@ from overview import (
 )
 
 from console_cache import Cache, refresh_secs
-from console_how import ORCA_UI
-from console_layout import _empty, _help, _n, _page, _this_month
-from console_list import _raw_query
+from console_how import MORCA_UI
+from console_layout import _empty, _gone_mark, _help, _n, _page, _this_month
+from console_pages import page_json, page_line
+from console_list import _raw_query, incidental_title
 
 
 def _signed(v: Int64) -> String:
@@ -110,8 +111,9 @@ def _categories_card(c: Cache) -> String:
     if c.embed_snapshot < 0 or len(c.categories) != len(c.libs):
         return String()
     var per = Dict[String, Int]()
-    for ref k in c.categories:
-        if k.byte_length() > 0:
+    for i in range(len(c.categories)):
+        ref k = c.categories[i]
+        if k.byte_length() > 0 and not (i < len(c.incidental) and c.incidental[i]):
             per[k] = per.get(k, 0) + 1
     var total = 0
     for e in per.items():
@@ -317,6 +319,33 @@ def _curve_card(
     )
 
 
+def _issues_card(ov: Overview, months: List[String]) -> String:
+    """Issues opened and closed and pull requests opened and merged per
+    month, over `months` (the commits card's, which end with the last full
+    month); "" before mojo.issues has rows."""
+    var n = len(months)
+    if len(ov.issues_opened) < n or n < 2:
+        return String()
+    var total = Int64(0)
+    for k in range(n):
+        total += ov.issues_opened[k] + ov.prs_opened[k]
+    if total == 0:
+        return String()
+    var names: List[String] = ["Issues opened", "Issues closed", "PRs opened", "PRs merged"]
+    var colors: List[String] = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)"]
+    var series = List[List[Int64]]()
+    for src in [ov.issues_opened.copy(), ov.issues_closed.copy(), ov.prs_opened.copy(), ov.prs_merged.copy()]:
+        var s = List[Int64]()
+        for k in range(n):
+            s.append(src[k])
+        series.append(s^)
+    return _curve_card(
+        "Issues and PRs per month", months, names, series, colors, False,
+        "From GitHub's issues list of each census repo (mojo.issues), to the last full month."
+        " A repo counts once mojo_issues has read it.",
+    )
+
+
 def _as_of(ms: Int64) -> String:
     """`2026-11-05 03:12 UTC` for a time in milliseconds."""
     var iso = micros_to_iso(ms * 1000)
@@ -333,10 +362,21 @@ def _span(secs: Int) -> String:
     return String(mins // 60, " h ", mins % 60, " min") if mins % 60 > 0 else String(mins // 60, " h")
 
 
-comptime HISTORY_KEYS = ORCA_UI + "/pipelines/mojo_history"
-"""mojo_history's keys on orca: which repos' histories are read."""
-comptime ARCHIVE_COVERAGE = ORCA_UI + "/pipelines/gharchive?tab=operate&cov=year#coverage"
-"""gharchive's coverage calendar on orca, by year: which days are loaded."""
+comptime HISTORY_KEYS = MORCA_UI + "/pipelines/mojo_history"
+"""mojo_history's keys on morca: which repos' histories are read."""
+comptime ARCHIVE_COVERAGE = MORCA_UI + "/pipelines/gharchive?tab=operate&cov=year#coverage"
+"""gharchive's coverage calendar on morca, by year: which days are loaded."""
+
+
+def _incidental_note(n: Int) -> String:
+    """The sentence that says how many incidental Mojo repos every number
+    and table here leaves out; empty for none."""
+    if n == 0:
+        return String()
+    return String(
+        " The repo counts, curves and tables here leave out <a href='/repos?incidental=1' title='", incidental_title(), "'>",
+        _n(Int64(n)), " incidental Mojo repo" if n == 1 else " incidental Mojo repos", "</a>.",
+    )
 
 
 def overview(req: Request, c: Cache) raises -> Response:
@@ -366,7 +406,7 @@ def overview(req: Request, c: Cache) raises -> Response:
                 )
             )
             h.write("<div class=kpis>", _input_kpi(c), "</div>")
-            return _page("", h^, "overview")
+            return _page("", h^, "overview", description=page_line("/"), alternate=page_json("/"))
         var dc = ov.commits_30 - ov.commits_prev_30
         # Coverage: the repos whose history is read, and the GH Archive days
         # loaded since ARCHIVE_START; most numbers below rest on one of them.
@@ -386,7 +426,8 @@ def overview(req: Request, c: Cache) raises -> Response:
         h.write(
             "<p class=cov><b>Coverage:</b> git histories read for ", hist_a, hist_of, "</a> (", hist_pct,
             "); GH Archive loaded for ", days_a, days_of, "</a> since <span class=nw>", day_text(Int64(ARCHIVE_START)),
-            "</span> (", days_pct, "). Numbers that rest on either are partial and grow as the pipelines catch up.</p>",
+            "</span> (", days_pct, "). Numbers that rest on either are partial and grow as the pipelines catch up.",
+            _incidental_note(ov.incidental), "</p>",
             "<div class=kpis>",
             _kpi(
                 "Repos", String("<a href='/repos'>", _n(Int64(ov.repos)), "</a>"),
@@ -408,7 +449,7 @@ def overview(req: Request, c: Cache) raises -> Response:
             ),
             _kpi(
                 "Commits", _n(Int64(ov.commits)),
-                String(_signed(Int64(ov.commits_30)), " in 30 days"),
+                String("in the ", _n(Int64(ov.with_history)), " repos whose history is read"),
                 help=_help("h-kpi-commits", "Commits", hist_help),
             ),
             _kpi(
@@ -488,6 +529,7 @@ def overview(req: Request, c: Cache) raises -> Response:
             if len(cm) > 2 and cm[len(cm) - 1] == _this_month():
                 _ = cm.pop()
                 _ = commits_series[0].pop()
+            var issues_card = _issues_card(ov, cm)
             h.write(
                 "<h2>Growth",
                 _help(
@@ -508,6 +550,7 @@ def overview(req: Request, c: Cache) raises -> Response:
                     "Commits per month", cm, commits_names, commits_series, single_color, False,
                     "Commits in the repos' first-parent histories, to the last full month.", True,
                 ),
+                issues_card,
             )
             # Tooling share, in percent of the repos that exist that month.
             var none = List[Int64]()
@@ -566,18 +609,43 @@ def overview(req: Request, c: Cache) raises -> Response:
         if len(c.rising) > 0:
             h.write(
                 "<div class=tbl><table><thead><tr>",
-                "<th>Repository</th><th class=num>Stars 30d</th><th class=num>Stars</th>",
-                "<th class=num>Forks 30d</th>",
+                "<th>Repository</th><th class=num>Stars, 30 days</th><th class=num>Stars</th>",
+                "<th class=num>Forks, 30 days</th>",
                 "<th class=num>Used by</th><th class=num>Score</th></tr></thead><tbody>",
             )
             for i in range(len(c.rising)):
                 h.write(
                     "<tr><td><a class=repo href='/repos/", html_escape(c.rising[i]), "'>",
-                    html_escape(c.rising[i]), "</a></td><td class=num>", _signed(c.rising_gain[i]),
+                    html_escape(c.rising[i]), "</a>", _gone_mark(c.state_of(c.rising[i])), "</td><td class=num>", _signed(c.rising_gain[i]),
                     "</td><td class=num>", _n(c.rising_stars[i]),
                     "</td><td class=num>", _signed(c.rising_forks[i]),
                     "</td><td class=num>", _n(c.rising_used_by[i]),
                     "</td><td class=num>", _n(c.rising_score[i]), "</td></tr>",
+                )
+            h.write("</tbody></table></div>")
+        h.write(
+            "<h2><a href='",
+            html_escape(list_url(ListQuery(String("stars"), False, String(), False, String(), False, String()))),
+            "'>Most stars</a>",
+            _help(
+                "h-stars", "Most stars",
+                "The repos with the most GitHub stars now, and the stars they gained in the last 30 days.",
+            ),
+            "</h2>",
+        )
+        if len(c.starred) > 0:
+            h.write(
+                "<div class=tbl><table><thead><tr>",
+                "<th>Repository</th><th class=num>Stars</th><th class=num>Stars, 30 days</th>",
+                "<th class=num>Forks</th><th class=num>Used by</th></tr></thead><tbody>",
+            )
+            for i in range(len(c.starred)):
+                h.write(
+                    "<tr><td><a class=repo href='/repos/", html_escape(c.starred[i]), "'>",
+                    html_escape(c.starred[i]), "</a>", _gone_mark(c.state_of(c.starred[i])), "</td><td class=num>", _n(c.starred_stars[i]),
+                    "</td><td class=num>", _signed(c.starred_gain[i]),
+                    "</td><td class=num>", _n(c.starred_forks[i]),
+                    "</td><td class=num>", _n(c.starred_used_by[i]), "</td></tr>",
                 )
             h.write("</tbody></table></div>")
         h.write(
@@ -594,12 +662,12 @@ def overview(req: Request, c: Cache) raises -> Response:
         if len(c.active_repos) > 0:
             h.write(
                 "<div class=tbl><table><thead><tr><th>Repository</th><th class=num>Commits, 30 days</th>",
-                "<th class=num>Lines of Mojo</th></tr></thead><tbody>",
+                "<th class=num>Lines, 30 days</th></tr></thead><tbody>",
             )
             for i in range(len(c.active_repos)):
                 h.write(
                     "<tr><td><a class=repo href='/repos/", html_escape(c.active_repos[i]), "'>",
-                    html_escape(c.active_repos[i]), "</a></td><td class=num>", _n(c.active_commits[i]),
+                    html_escape(c.active_repos[i]), "</a>", _gone_mark(c.state_of(c.active_repos[i])), "</td><td class=num>", _n(c.active_commits[i]),
                     "</td><td class=num>", _signed(c.active_lines[i]), "</td></tr>",
                 )
             h.write("</tbody></table></div>")
@@ -615,13 +683,13 @@ def overview(req: Request, c: Cache) raises -> Response:
                     "The repos the most census repos declare a dependency on, in the manifests at"
                     " their HEAD (pixi, magic, pyproject, recipe): by GitHub URL, package name or"
                     " repo name. A dependency is internal when both repos have the same GitHub"
-                    " owner; Other owners counts the rest. When two or more of one owner's repos"
+                    " owner; Outside the org counts the rest. When two or more of one owner's repos"
                     " would be listed they are one row, owner/*: Used by counts the distinct repos"
                     " that depend on any of them, and Stars and Forks are their sums.",
                 ),
                 "</h2>",
                 "<div class=tbl><table><thead><tr><th>Repository</th><th class=num>Used by</th>",
-                "<th class=num>Other owners</th>",
+                "<th class=num>Outside the org</th>",
                 "<th class=num>Stars</th><th class=num>Forks</th></tr></thead><tbody>",
             )
             for ref d in c.depended:
@@ -634,7 +702,7 @@ def overview(req: Request, c: Cache) raises -> Response:
                 else:
                     h.write(
                         "<tr><td><a class=repo href='/repos/", html_escape(d.name), "'>",
-                        html_escape(d.name), "</a>",
+                        html_escape(d.name), "</a>", _gone_mark(c.state_of(d.name)),
                     )
                 h.write(
                     "</td><td class=num>", _n(d.used_by), "</td><td class=num>", _n(d.used_by - d.internal),
@@ -656,13 +724,13 @@ def overview(req: Request, c: Cache) raises -> Response:
                 "h-asof", "the data",
                 String(
                     "As of the latest snapshot of the tables behind this page; every run is on <a href='",
-                    ORCA_UI, "/runs' rel=noopener>orca.mojourney.dev/runs</a>. Repos are discovered",
+                    MORCA_UI, "/runs' rel=noopener>orca.mojourney.dev/runs</a>. Repos are discovered",
                     " from the GH Archive days loaded so far: a repo is found only when an event of it",
                     " falls on a loaded day, so the repo count is a lower bound.",
                 ),
             ),
             "</p>",
         )
-        return _page("", h^, "overview")
+        return _page("", h^, "overview", description=page_line("/"), alternate=page_json("/"))
     except e:
         return internal_error(String(e))

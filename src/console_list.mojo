@@ -12,16 +12,19 @@ from listing import (
     with_active,
     with_category,
     with_estimate,
+    with_incidental,
     with_new,
     with_version,
 )
 from model import Library, day
 from categories import category_keys, category_title
+from incidental import INCIDENTAL_LINES
 from querymodel import Related, related
-from search import search_score, url_decode
+from search import names_score, url_decode, url_encode
 
 from console_cache import Cache
-from console_layout import _age, _chips, _empty, _help, _n, _now_days, _or_dash, _page
+from console_layout import _age, _chips, _empty, _gone_mark, _help, _n, _now_days, _or_dash, _page
+from console_pages import page_json, page_line
 
 
 def _th(label: String, key: String, q: ListQuery, sortable: Bool, num: Bool = True) -> String:
@@ -61,7 +64,7 @@ def _libs_table(
         var lines = _n(l.mojo_lines) if l.commits > 0 else String("<span class=mute>not read</span>")
         h.write(
             "<tr><td><a class=repo href='/repos/", html_escape(l.repo), "'>", html_escape(l.repo),
-            "</a>", _chips(l.topics), "</td><td class=num>", lines, "</td><td class=num>",
+            "</a>", _gone_mark(l.state), _chips(l.topics), "</td><td class=num>", lines, "</td><td class=num>",
             _n(l.mojo_files), "</td><td class=num>", l.commits, "</td>",
             String("<td class=num>", c30[i], "</td>") if len(c30) > 0 else String(), "<td>",
             _age(l.created_at, today), "</td><td>", day(l.created_at),
@@ -90,20 +93,34 @@ def _list_query(req: Request) -> ListQuery:
         req.query_param("sort"), req.query_param("dir"),
         url_decode(req.query_param("version")), req.query_param("active"),
         req.query_param("new"), req.query_param("estimate"), req.query_param("category"),
+        req.query_param("incidental"),
     )
 
 
 def _raw_query(req: Request) -> String:
     """The part of the URL after `?`, before any `#`; empty for none."""
-    var q = req.url.find("?")
+    var q = req.url.find("?").or_else(-1)
     if q < 0:
         return String()
     var s = String(req.url[byte = q + 1 :])
-    var hash = s.find("#")
+    var hash = s.find("#").or_else(-1)
     if hash >= 0:
         var cut = String(s[byte=:hash])
         s = cut^
     return s^
+
+
+def _left_out(q: ListQuery, c: Cache, i: Int) -> Bool:
+    """Whether repo `i` is incidental and `q` leaves those out."""
+    return not q.incidental and i < len(c.incidental) and c.incidental[i]
+
+
+def incidental_count(c: Cache) -> Int:
+    var n = 0
+    for b in c.incidental:
+        if b:
+            n += 1
+    return n
 
 
 def _filter_options(q: ListQuery, c: Cache) -> String:
@@ -112,6 +129,8 @@ def _filter_options(q: ListQuery, c: Cache) -> String:
     var per = Dict[String, Int]()
     var total = 0
     for i in range(len(c.libs)):
+        if _left_out(q, c, i):
+            continue
         if q.active and not c.active[i]:
             continue
         if q.new.byte_length() > 0 and c.news[i] & new_bit(q.new) == 0:
@@ -154,6 +173,8 @@ def _filter_options(q: ListQuery, c: Cache) -> String:
         var cats = Dict[String, Int]()
         var all = 0
         for i in range(len(c.libs)):
+            if _left_out(q, c, i):
+                continue
             if q.active and not c.active[i]:
                 continue
             if q.new.byte_length() > 0 and c.news[i] & new_bit(q.new) == 0:
@@ -184,8 +205,26 @@ def _filter_options(q: ListQuery, c: Cache) -> String:
             "<a class='chip", " on" if q.new == news[k] else "", "' href='",
             html_escape(list_url(with_new(q, news[k]))), "'>", titles[k], "</a>",
         )
+    var inc = incidental_count(c)
+    if inc > 0:
+        h.write(
+            "<span class=label title='", incidental_title(), "'>Incidental Mojo</span>",
+            "<a class='chip", " on" if not q.incidental else "", "' href='",
+            html_escape(list_url(with_incidental(q, False))), "'>left out</a>",
+            "<a class='chip", " on" if q.incidental else "", "' href='",
+            html_escape(list_url(with_incidental(q, True))), "'>included (", inc, ")</a>",
+        )
     h.write("</div>")
     return h^
+
+
+def incidental_title() -> String:
+    """What incidental Mojo means, in a line for a tooltip."""
+    return String(
+        "Repos that entered the census only through a pushed commit that changed a .mojo file, with no Mojo in",
+        " their name or description, and have fewer than ",
+        INCIDENTAL_LINES, " lines of Mojo",
+    )
 
 
 def _filter_chips(q: ListQuery) -> String:
@@ -230,7 +269,7 @@ def repos_page(req: Request, c: Cache) raises -> Response:
             q, c.lines, c.files, c.stars,
             c.est_buckets if q.estimate else c.buckets, c.active,
             c.est_families if q.estimate else c.families, c.news, c.commits30,
-            c.forks, c.used_by, c.categories,
+            c.forks, c.used_by, c.categories, c.incidental,
         )
         var h = String(
             "<h1>Mojo repos</h1><p class=sub>Mojo repos, versions and growth, counted",
@@ -245,11 +284,21 @@ def repos_page(req: Request, c: Cache) raises -> Response:
                     " so this page fills in as they catch up.",
                 )
             )
-            return _page("Repos", h^, "repos")
+            return _page("Repos", h^, "repos", description=page_line("/repos"), alternate=page_json("/repos"))
+        var inc = incidental_count(c)
+        var counted = len(c.libs) if q.incidental else len(c.libs) - inc
+        var inc_note = String()
+        if inc > 0:
+            inc_note = String(
+                " <a href='", html_escape(list_url(with_incidental(q, not q.incidental))), "' title='",
+                incidental_title(), "'>", String(inc) if not q.incidental else String("The"), " incidental Mojo ",
+                "repo" if inc == 1 and not q.incidental else "repos",
+                String(" left out") if not q.incidental else String(" are included"), "</a>.",
+            )
         h.write(
             "<p class=lead><strong>", len(idx), " repo" if len(idx) == 1 else " repos",
-            "</strong>", " of " if q.has_filter() else "", String(len(c.libs)) if q.has_filter() else "",
-            " found in GH Archive.",
+            "</strong>", " of " if q.has_filter() else "", String(counted) if q.has_filter() else "",
+            " found in GH Archive.", inc_note,
             _help(
                 "h-repos", "the Repos table",
                 "Size is lines of Mojo at the last commit read; age is since GitHub created the"
@@ -262,7 +311,7 @@ def repos_page(req: Request, c: Cache) raises -> Response:
             h.write(_empty("No repos match", "No repo has all of these filters. Remove one with the chips above."))
         else:
             h.write(_libs_table(c.libs, idx, _now_days(), q, True, c.commits30))
-        return _page("Repos", h^, "repos")
+        return _page("Repos", h^, "repos", description=page_line("/repos"), alternate=page_json("/repos"))
     except e:
         return internal_error(String(e))
 
@@ -274,7 +323,7 @@ def _matches(query: String, c: Cache) raises -> List[Int]:
     var scores = List[Int]()
     for i in range(len(c.libs)):
         ref l = c.libs[i]
-        var sc = search_score(l.repo, l.description, query, l.topics)
+        var sc = names_score(l.repo, l.aliases, l.description, query, l.topics)
         if sc > 0:
             hits.append(i)
             scores.append(sc)
@@ -316,7 +365,7 @@ def _meaning_table(c: Cache, rel: List[Related]) -> String:
         var cat = c.categories[r.index] if r.index < len(c.categories) else String()
         h.write(
             "<tr><td><a class=repo href='/repos/", html_escape(l.repo), "'>", html_escape(l.repo),
-            "</a></td><td class=soft>", _or_dash(l.description), "</td><td>",
+            "</a>", _gone_mark(l.state), "</td><td class=soft>", _or_dash(l.description), "</td><td>",
             _or_dash(category_title(cat) if cat.byte_length() > 0 else String()),
             "</td><td class=num>", Int(r.score * 100 + 0.5), "%</td></tr>",
         )
@@ -339,7 +388,9 @@ def search(req: Request, c: Cache, qv: List[Float32] = List[Float32]()) raises -
                     " processing. Names that match best come first, then repos related by meaning.",
                 )
             )
-            return _page("Search", h^, "search")
+            return _page(
+                "Search", h^, "search", description="Search the Mojo repos by name, GitHub topic, description or meaning."
+            )
         var hits = _matches(q, c)
         h.write(
             "<p class=lead>", len(hits), " ", "repo" if len(hits) == 1 else "repos",
@@ -365,6 +416,10 @@ def search(req: Request, c: Cache, qv: List[Float32] = List[Float32]()) raises -
                 ),
                 "</h2>", _meaning_table(c, rel),
             )
-        return _page(String("Search: ", q), h^, "search", q)
+        return _page(
+            String("Search: ", q), h^, "search", q,
+            description=String("Mojo repos matching \"", q, "\" by name, GitHub topic, description or meaning."),
+            alternate=String("/api/search?q=", url_encode(q)),
+        )
     except e:
         return internal_error(String(e))

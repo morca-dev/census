@@ -32,6 +32,24 @@ def url_decode(s: String) -> String:
     return String(from_utf8_lossy=out)
 
 
+def url_encode(s: String) -> String:
+    """`s` as a query-string value: letters, digits and `-._~` as they are,
+    every other byte as `%XX`."""
+    comptime HEX = "0123456789ABCDEF"
+    var out = String()
+    for c in s.as_bytes():
+        if (
+            (c >= UInt8(ord("a")) and c <= UInt8(ord("z")))
+            or (c >= UInt8(ord("A")) and c <= UInt8(ord("Z")))
+            or (c >= UInt8(ord("0")) and c <= UInt8(ord("9")))
+            or c == UInt8(ord("-")) or c == UInt8(ord(".")) or c == UInt8(ord("_")) or c == UInt8(ord("~"))
+        ):
+            out += chr(Int(c))
+        else:
+            out.write("%", HEX[byte = Int(c >> 4)], HEX[byte = Int(c & 15)])
+    return out^
+
+
 def search_score(
     repo: String,
     description: String,
@@ -48,7 +66,7 @@ def search_score(
         return 0
     var full = repo.lower()
     var name = full
-    var slash = full.find("/")
+    var slash = full.find("/").or_else(-1)
     if slash >= 0:
         name = String(full[byte = slash + 1 :])
     if name == q or full == q:
@@ -68,6 +86,24 @@ def search_score(
     if q in description.lower():
         return 20
     return 0
+
+
+def names_score(
+    repo: String,
+    aliases: List[String],
+    description: String,
+    query: String,
+    topics: List[String] = List[String](),
+) -> Int:
+    """`search_score` over a repository's current name (`repo`) and the
+    names it had (`aliases`, #181), the best of them: an old name matches as
+    a name, one point below the same match on the current name."""
+    var best = search_score(repo, description, query, topics)
+    for ref a in aliases:
+        var sc = search_score(a, String(), query) - 1
+        if sc > best:
+            best = sc
+    return best
 
 
 def version_family(v: String) -> String:
@@ -127,7 +163,7 @@ def bucket_rank(b: String) -> Int:
         return 1_500_000_000
     if b == "unknown":
         return 2_000_000_000
-    var dot = b.find(".")
+    var dot = b.find(".").or_else(-1)
     if dot < 0:
         return 1_000_000_000
     try:

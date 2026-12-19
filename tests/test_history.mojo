@@ -15,7 +15,7 @@ def _sh(cmd: String, timeout_ms: Int = 0) raises -> Tuple[Int, String]:
     """`cmd` run with `sh` (the tests set repositories up with it; the census
     itself runs git without a shell)."""
     return command(["/bin/sh", "-c", cmd], timeout_ms)
-from history import CommitRow, MigrationRow, TagRow, join_tags, parse_tags
+from history import join_tags, parse_tags
 
 
 def _log() -> String:
@@ -49,6 +49,16 @@ def test_lines_and_files() raises:
     assert_equal(h.commits.items[1].committed_at, 1700000100 * 1_000_000)
     assert_equal(h.commits.items[0].tooling, "none")
     assert_equal(len(h.migrations), 0)
+
+
+def test_file_mix() raises:
+    var h = History.empty("o/r")
+    _parse_log("o/r", "/nonexistent", _log(), h)
+    # Mojo 15 lines, docs 3; 3 files, 3 new, 18 added, 0 deleted.
+    assert_equal(h.commits.items[0].changes, "1 15 0 0 3 0 0 0 0 0 3 3 18 0")
+    # A binary file counts as a file of 0 lines.
+    assert_equal(h.commits.items[1].changes, "1 12 0 0 0 0 0 0 0 0 3 2 11 1")
+    assert_equal(h.commits.items[2].changes, "1 5 0 0 0 0 0 0 0 0 1 0 0 5")
 
 
 def test_bazel_outranks_pixi() raises:
@@ -282,6 +292,67 @@ def test_python_tooling_history() raises:
     assert_true("tooling:uv>none" in kinds)
     assert_true("packaging:none>rattler" in kinds)
     assert_true("mojo_version:1.2.0>1.2.1" in kinds)
+
+
+def _conda_lock(file: String, pkg: String, version: String) -> String:
+    """A shell step writing a conda lock `file` that installs `pkg`."""
+    return String(
+        "printf 'packages:\\n- conda: https://conda.modular.com/max/linux-64/",
+        pkg, "-", version, "-release.conda\\n' > ", file,
+    )
+
+
+def test_pixi_lock_over_a_magic_lock_left_behind() raises:
+    # ExtraMojo's shape: built with magic (magic.lock and mojoproject.toml),
+    # then moved to pixi (pixi.toml and pixi.lock) with the last magic.lock
+    # left in the tree. The pixi files are the current ones.
+    var dir = String(getenv("TMPDIR", "/tmp"), "/mojo-census-test-magic-left")
+    var steps: List[String] = [
+        String(
+            _conda_lock("magic.lock", "max-core", "25.5.0.dev2025061605"),
+            " && printf '[dependencies]\\nmax = \"*\"\\n' > mojoproject.toml",
+        ),
+        String(
+            "rm mojoproject.toml && ",
+            _conda_lock("pixi.lock", "mojo-compiler", "1.2.0"),
+            " && printf '[dependencies]\\nmojo = \"=1.2.0\"\\n' > pixi.toml",
+        ),
+        # An edit to the leftover magic.lock doesn't bring it back.
+        String("echo '# kept' >> magic.lock"),
+    ]
+    var h = _git_history(dir, steps)
+    assert_equal(len(h.commits), 3)
+    assert_equal(h.commits.items[0].tooling, "magic")
+    assert_equal(h.commits.items[0].mojo_version, "25.5.0.dev2025061605")
+    assert_equal(h.commits.items[0].version_source, "magic.lock")
+    assert_equal(h.commits.items[1].tooling, "pixi")
+    assert_equal(h.commits.items[1].mojo_version, "1.2.0")
+    assert_equal(h.commits.items[1].version_source, "pixi.lock")
+    assert_equal(h.commits.items[2].tooling, "pixi")
+    assert_equal(h.commits.items[2].mojo_version, "1.2.0")
+    assert_equal(h.commits.items[2].version_source, "pixi.lock")
+    var kinds = List[String]()
+    for ref m in h.migrations.items:
+        kinds.append(String(m.kind, ":", m.from_value, ">", m.to_value))
+    assert_true("mojo_version:25.5.0.dev2025061605>1.2.0" in kinds)
+    assert_true("tooling:magic>pixi" in kinds)
+
+
+def test_magic_only_keeps_its_lock() raises:
+    # A magic project: magic.lock with a pixi.toml (magic read it too) and no
+    # pixi.lock. The lock decides over the manifest's range, as before.
+    var dir = String(getenv("TMPDIR", "/tmp"), "/mojo-census-test-magic-only")
+    var steps: List[String] = [
+        String(
+            _conda_lock("magic.lock", "max-core", "25.3.0.dev2025032620"),
+            " && printf '[dependencies]\\nmax = \">=24.5\"\\n' > pixi.toml",
+        ),
+    ]
+    var h = _git_history(dir, steps)
+    assert_equal(len(h.commits), 1)
+    assert_equal(h.commits.items[0].tooling, "magic")
+    assert_equal(h.commits.items[0].mojo_version, "25.3.0.dev2025032620")
+    assert_equal(h.commits.items[0].version_source, "magic.lock")
 
 
 def test_pixi_in_pyproject_stays_pixi() raises:

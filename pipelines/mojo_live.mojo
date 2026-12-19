@@ -2,7 +2,7 @@
 records new commits in mojo.live_commits, for the console's Live page.
 
 Hourly partitions from 2026-11-11T00, one run an hour at :00
-(`fills=Current`) that keeps polling until the hour ends: every
+(`fire=Current`) that keeps polling until the hour ends: every
 MOJO_LIVE_POLL_S seconds (1200) it asks GitHub's GraphQL API for the heads
 of all of `mojo.repos` (`live.heads_query`, 100 a query, 1 rate-limit point
 each), and for each repository whose head moved, its latest commits
@@ -12,9 +12,13 @@ mojo.live_heads is rewritten with the heads. A repository seen for the
 first time records its head only. A run for an hour that is over (a
 backfill) polls once.
 
+When a newer census is deployed (`morca.outdated`), the run stops between
+polls and succeeds with what it recorded; the new code polls from the next
+hour, and nothing is lost, as the heads are stored.
+
 A poll that fails is logged and the next one tries again; the step has no
 retries, as a retry would skip the commits its first attempt made
-(`orca.tables.find_commit`) and lose those polls' rows.
+(`morca.tables.find_commit`) and lose those polls' rows.
 
     GITHUB_TOKEN=... ./build/mojo_live run --partitions 2026-11-11T07
 """
@@ -22,14 +26,24 @@ retries, as a retry would skip the commits its first attempt made
 from std.os import getenv, setenv
 from std.time import sleep
 
-from iceberg.batch import ColumnBuilder, batch_of
-from iceberg.values import Datum
-from orca import Cron, Ctx, Current, Hour, Hourly, Mapped, Pipeline, Step, orca_main
-from orca.civil import now
-from orca.tables import append, ensure_table, scan, table
+from morca import (
+    Cron,
+    Ctx,
+    Current,
+    Hour,
+    Hourly,
+    Mapped,
+    Pipeline,
+    Step,
+    morca_main,
+    outdated,
+    outdated_why,
+)
+from morca.civil import now
+from morca.tables import BatchBuilder, append, ensure_table, scan, table
 from parquet import RecordBatch
 
-from cols import col, i64_at, str_at
+from cols import col, str_at
 from fetch import github_graphql
 from jscan import days_from_civil
 from lake import (
@@ -37,17 +51,16 @@ from lake import (
     LIVE_HEADS,
     REPOS,
     live_commits_schema,
+    add_str_or_null,
     live_heads_schema,
-    str_or_null,
-    ts,
 )
 from live import (
     HEADS_BATCH,
+    Asked,
+    ask_heads,
     LiveCommit,
-    heads_query,
     history_query,
     new_since,
-    parse_heads,
     parse_history,
 )
 from replace import replace_files
@@ -84,33 +97,34 @@ def _heads(mut ctx: Ctx) raises -> Tuple[Dict[String, String], List[String]]:
 
 
 def _commits_batch(rows: List[LiveCommit]) raises -> RecordBatch:
-    var s = live_commits_schema()
-    var cs = List[ColumnBuilder]()
-    for i in range(5):
-        cs.append(ColumnBuilder.of(s, i + 1))
+    var b = BatchBuilder(live_commits_schema())
+    var cs = b.roots.copy()
     for ref c in rows:
-        cs[0].add(Datum.string_(c.repo))
-        cs[1].add(Datum.string_(c.sha))
-        cs[2].add(str_or_null(c.subject))
-        cs[3].add(ts(c.committed_at))
-        cs[4].add(ts(c.seen_at))
-    return batch_of(cs)
+        b.add_str(cs[0], c.repo)
+        b.add_str(cs[1], c.sha)
+        add_str_or_null(b, cs[2], c.subject)
+        b.add_int(cs[3], c.committed_at)
+        b.add_int(cs[4], c.seen_at)
+    return b^.build()
 
 
 def _heads_batch(heads: Dict[String, String], at: Int64) raises -> RecordBatch:
-    var s = live_heads_schema()
-    var cs = List[ColumnBuilder]()
-    for i in range(3):
-        cs.append(ColumnBuilder.of(s, i + 1))
+    var b = BatchBuilder(live_heads_schema())
+    var cs = b.roots.copy()
     var names = List[String]()
     for e in heads.items():
         names.append(e.key)
     sort(names)
     for ref n in names:
-        cs[0].add(Datum.string_(n))
-        cs[1].add(str_or_null(heads[n]))
-        cs[2].add(ts(at))
-    return batch_of(cs)
+        b.add_str(cs[0], n)
+        add_str_or_null(b, cs[1], heads[n])
+        b.add_int(cs[2], at)
+    return b^.build()
+
+
+def _graphql(body: String) raises -> Tuple[Int, String]:
+    var r = github_graphql(body)
+    return (r.status, r.body)
 
 
 @fieldwise_init
@@ -122,6 +136,9 @@ struct Poll(Movable):
     var remaining: Int
     var cut: Int
     """Repos whose new commits were more than a history query returns."""
+    var skipped: Int
+    """Repos not asked this time: their heads batch failed."""
+    var error: String
 
 
 def poll(repos: List[String], mut heads: Dict[String, String]) raises -> Poll:
@@ -130,42 +147,45 @@ def poll(repos: List[String], mut heads: Dict[String, String]) raises -> Poll:
     var out = List[LiveCommit]()
     var moved = 0
     var first = 0
-    var cost = 0
-    var remaining = -1
     var cut = 0
+    var got = Asked()
     var i = 0
     while i < len(repos):
         var batch = List[String]()
         for j in range(i, min(i + HEADS_BATCH, len(repos))):
             batch.append(repos[j])
         i += HEADS_BATCH
-        var r = github_graphql(heads_query(batch))
-        if r.status != 200:
-            raise Error("GraphQL heads: HTTP ", r.status, ": ", String(r.body[byte = : min(200, r.body.byte_length())]))
-        var h = parse_heads(r.body, batch)
-        cost += max(h.cost, 0)
-        remaining = h.remaining
-        for e in h.heads.items():
-            var known = heads.get(e.key, String())
-            if known == e.value:
-                continue
-            if known.byte_length() == 0:
-                first += 1
-                heads[e.key] = e.value
-                continue
-            moved += 1
+        ask_heads[_graphql](batch, got)
+    if got.skipped == len(repos):
+        raise Error("GraphQL heads: every batch failed, the last: ", got.last_error)
+    var cost = got.cost
+    var remaining = got.remaining
+    for e in got.heads.items():
+        var known = heads.get(e.key, String())
+        if known == e.value:
+            continue
+        if known.byte_length() == 0:
+            first += 1
+            heads[e.key] = e.value
+            continue
+        moved += 1
+        var body: String
+        try:
             var hr = github_graphql(history_query(e.key))
             if hr.status != 200:
                 # Left as it was: the next poll asks again.
                 continue
-            var got = new_since(parse_history(e.key, hr.body, now() * 1_000_000), known)
-            if not got[1]:
-                cut += 1
-            for ref c in got[0]:
-                out.append(c.copy())
-            heads[e.key] = e.value
-            cost += 1
-    return Poll(out^, moved, first, cost, remaining, cut)
+            body = hr.body
+        except:
+            continue
+        var since = new_since(parse_history(e.key, body, now() * 1_000_000), known)
+        if not since[1]:
+            cut += 1
+        for ref c in since[0]:
+            out.append(c.copy())
+        heads[e.key] = e.value
+        cost += 1
+    return Poll(out^, moved, first, cost, remaining, cut, got.skipped, got.last_error)
 
 
 def live(mut ctx: Ctx, h: Hour) raises -> Int:
@@ -200,6 +220,7 @@ def live(mut ctx: Ctx, h: Hour) raises -> Int:
                 "poll ", polls, ": ", len(repos), " repos in ", now() - started, " s, ",
                 p.moved, " moved, ", p.first_seen, " seen for the first time, ",
                 len(p.commits), " new commits", String(" (", p.cut, " cut)") if p.cut > 0 else String(),
+                String(", ", p.skipped, " not asked (", p.error, ")") if p.skipped > 0 else String(),
                 "; ", p.cost, " points, ", p.remaining, " left",
             ))
         except e:
@@ -208,9 +229,16 @@ def live(mut ctx: Ctx, h: Hour) raises -> Int:
         var next = started + every
         if next >= end:
             break
-        var wait = next - now()
-        if wait > 0:
-            sleep(Float64(wait))
+        # A deploy of a newer census: stop between polls and let the new
+        # code poll the rest (morca.outdated, #406).
+        if outdated():
+            ctx.log(String("outdated (", outdated_why(), "): stopping after poll ", polls))
+            break
+        while now() < next and not outdated():
+            sleep(Float64(min(Int64(5), next - now())))
+        if outdated():
+            ctx.log(String("outdated (", outdated_why(), "): stopping after poll ", polls))
+            break
     ctx.log(String(String(h), ": ", polls, " polls (", failed, " failed), ", total, " commits"))
     if failed == polls:
         raise Error("every poll failed")
@@ -233,12 +261,12 @@ comptime MojoLive = Pipeline[
     Live,
     partitions=Hourly["2026-11-11T00"],
     schedule=Cron["0 * * * *"],
-    fills=Current,
+    fire=Current,
     catchup=False,
 ]
 
 
 def main() raises:
-    if not getenv("ORCA_WAREHOUSE"):
-        _ = setenv("ORCA_WAREHOUSE", "build/warehouse")
-    orca_main[MojoLive]()
+    if not getenv("MORCA_WAREHOUSE"):
+        _ = setenv("MORCA_WAREHOUSE", "build/warehouse")
+    morca_main[MojoLive]()

@@ -1,18 +1,18 @@
-# How the census's pipelines run under orca. `orca register` (no arguments) in
+# How the census's pipelines run under morca. `morca register` (no arguments) in
 # the scheduler container reads this file: the image has it at
-# /opt/orca/orca.toml (ORCA_CONFIG) and the binaries at /opt/orca/pipelines.
+# /opt/morca/morca.toml (MORCA_CONFIG) and the binaries at /opt/morca/pipelines.
 # To change a setting: edit this file, merge, deploy the new image, register
-# again. morca-dev/morca docs/orca-toml.md and docs/hetzner.md say more.
+# again. morca-dev/morca docs/morca-toml.md and docs/hetzner.md say more.
 
 [defaults]
 # One run of a pipeline at a time. Concurrent commits to one table are safe
-# since iceberg-mojo 0.11.1 (magmalake/orca.mojo#164), but on the CAX21 the
+# since iceberg-mojo 0.11.1 (morca-dev/morca#164), but on the CAX21 the
 # cores, not the runs, are the limit: gharchive goes faster with more hours in
 # flight in one run (below) than with more runs.
 max_runs = 1
 
 [pipelines.gharchive]
-# Learned from the last runs' peaks (orca #269), at most 6 GB: two fill runs
+# Learned from the last runs' peaks (morca #269), at most 6 GB: two fill runs
 # fit the CAX21's ~6.5 GB to grant. No cpus: two learned 2-CPU requests
 # against 3 grantable cores would hold the second fill run.
 memory_gb = "auto..6"
@@ -28,7 +28,7 @@ fill_max_runs = 2
 # 00:00 UTC the day that just ended isn't all there: the fill's load_day
 # attempts failed until the last hour appeared (~00:09), and the failures
 # tripped the watchdog, which paused gharchive (run 5172, 2026-11-09). With
-# the lag a day fills from 02:00 UTC (orca docs/orca-toml.md#the-lag).
+# the lag a day fills from 02:00 UTC (morca docs/morca-toml.md#the-lag).
 fill_lag = "2h"
 # DISTA_WORKER_SLOTS: dista workers in one process. GHARCHIVE_PARALLEL: hours
 # in flight at once; its default of 16 is sized for four AWS instances. Keep
@@ -67,13 +67,21 @@ env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "
 env = { DISTA_WORKER_SLOTS = "1" }
 
 [pipelines.mojo_repos]
-# Learned (orca #269), so every pipeline on the host is counted.
+# Learned (morca #269), so every pipeline on the host is counted.
 memory_gb = "auto"
 # With a token mojo_repos checks 1000 candidates a run, 25 without.
 secrets = { GITHUB_TOKEN = "orca/github-token" }
+# The search backfill runs as fill runs (`morca backfill --as-fill`, the
+# 185-mojo-search after-step): a month of days a run, one run at a time,
+# 02:00-08:00 UTC, after the other pipelines. keys_per_run also sizes a
+# plain backfill's runs.
+keys_per_run = 31
+fill_max_runs = 1
+fill_window = "2..8"
+priority = -10
 
 [pipelines.mojo_history]
-# Learned (orca #269), at most 4 GB, so its clones count against gharchive's grants.
+# Learned (morca #269), at most 4 GB, so its clones count against gharchive's grants.
 memory_gb = "auto..4"
 # Clones (here and in mojo_versions): GIT_TIMEOUT_SECONDS (600) kills one
 # that runs longer, GIT_RETRIES (3) more tries with backoff, and git aborts a
@@ -86,30 +94,36 @@ memory_gb = "auto..4"
 # the server again, two dista workers each like gharchive. To move them back,
 # add placement = "worker:bgent" to each.
 env = { DISTA_WORKER_SLOTS = "2" }
+# Takes turns with the other writers of its tables (see mojo_refresh below).
+concurrency = { key = "mojo_repo_rows", limit = 1 }
 
 [pipelines.mojo_retool]
 # Run by hand after a release that changes what the history reader records
-# (upgrade.toml's `orca backfill --rerun mojo_retool @all`): it reads every
+# (upgrade.toml's `morca backfill --rerun mojo_retool @all`): it reads every
 # repository's history again, as mojo_history does, so the same limits.
 memory_gb = "auto..4"
 env = { DISTA_WORKER_SLOTS = "2" }
+# Takes turns with the other writers of its tables (see mojo_refresh below).
+concurrency = { key = "mojo_repo_rows", limit = 1 }
 
 [pipelines.mojo_versions]
-# Learned (orca #269), at most 4 GB.
+# Learned (morca #269), at most 4 GB.
 memory_gb = "auto..4"
 # Blobless clones of the repositories whose version is unknown, one dista
 # task each; no GitHub API, so no token.
 env = { DISTA_WORKER_SLOTS = "2" }
+# Takes turns with the other writers of its tables (see mojo_refresh below).
+concurrency = { key = "mojo_repo_rows", limit = 1 }
 
 [pipelines.mojo_activity]
-# Learned (orca #269), at most 4 GB.
+# Learned (morca #269), at most 4 GB.
 memory_gb = "auto..4"
 env = { DISTA_WORKER_SLOTS = "2" }
 
 # Daily at 06:00 UTC; one GET /repos/{owner}/{repo} per repository, which
 # unauthenticated is 60 an hour.
 [pipelines.mojo_stats]
-# Learned (orca #269).
+# Learned (morca #269).
 memory_gb = "auto"
 secrets = { GITHUB_TOKEN = "orca/github-token" }
 
@@ -134,3 +148,60 @@ secrets = { GITHUB_TOKEN = "orca/github-token" }
 [pipelines.mojo_live]
 memory_gb = "auto"
 secrets = { GITHUB_TOKEN = "orca/github-token" }
+# One mojo_live run at a time across the cluster, also across a deploy's
+# handover (morca#503; needs HANDOVER_WAIT_SECONDS in hetzner.env).
+concurrency = { key = "mojo_live", limit = 1 }
+
+# Hourly at :30: reads again the repositories whose head (mojo.live_heads)
+# moved since their last read, 60 a run, longest stale first, as mojo_retool
+# and mojo_versions read them (two clones each: the full history and a
+# blobless HEAD), and records each try in mojo.refreshed. 60 an hour drains
+# the backlog of ~1,950 repositories in about a day and a half; then a
+# repository's rows follow its head within about 7 hours (6 hours' rest after
+# a read, 24 for one over 1 GB like modular/modular; a failed read waits 6
+# hours, doubling up to a week). The same limits as mojo_retool.
+# MOJO_REFRESH_MAX_REPOS, _MIN_HOURS, _BIG_KB, _BIG_HOURS, _RETRY_HOURS and
+# _MAX_RETRY_HOURS override the defaults (pipelines/mojo_refresh.mojo).
+[pipelines.mojo_refresh]
+memory_gb = "auto..4"
+env = { DISTA_WORKER_SLOTS = "2" }
+# One run at a time of the pipelines that write these tables (mojo_history,
+# mojo_retool, mojo_versions and this one), across the cluster and a deploy's
+# handover: each reads a table whole and replaces it, or (mojo_history)
+# appends the repositories it found missing, so a run that read before
+# another's commit could write back old rows or add some twice
+# (src/rewrite.mojo). After a deploy a run of the new version waits at most
+# HANDOVER_WAIT_SECONDS for one of the old to end, so their runs stay well
+# under it: 60 repositories here, 50 in the others.
+concurrency = { key = "mojo_repo_rows", limit = 1 }
+
+# This Week in Mojo (pipelines/weekly_digest.mojo): Mondays at 04:30 Pacific,
+# for the week that ended. A draft is one request to GLM 5.3 on Modular
+# Cloud, about 12,000 to 23,000 tokens in and 6,000 to 17,000 out, most of
+# them reasoning (5 to 11 cents). ecosystem_week reads mojo.repos and
+# mojo.commits whole, as the console does, hence the 4 GB. Its last step
+# makes the issue a draft broadcast in Kit with KIT_API_KEY (production
+# only: the dev stack has no Kit key, and the step does nothing there).
+[pipelines.weekly_digest]
+memory_gb = "auto..4"
+secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key", KIT_API_KEY = "orca/kit-api-key" }
+
+# Checks every morning (05:15 Pacific) that mojo_activity is keeping up,
+# and fails when mojo.activity's newest day is more than two days old, so
+# the run-failed alert reaches the phone through ntfy once a day while it
+# is behind (pipelines/activity_watch.mojo). It reads one column.
+[pipelines.activity_watch]
+memory_gb = "auto..1"
+
+# The console (bin/console.mojo), as the stack runs it beside the UI
+# (morca docs/morca-toml.md, Apps). Declared so it gets MODULAR_API_KEY, for
+# the spotlight editor's drafts (src/console_editor.mojo), and the UI's
+# address inside the stack, which the editor logs in through. POSTHOG_KEY
+# is the site's public PostHog project key (it is in every page's HTML),
+# which an undeclared app had from hetzner.env's POSTHOG_KEY. The port is
+# hetzner.env's APPS=console:8080.
+[apps.console]
+port = 8080
+lake = true
+env = { POSTHOG_KEY = "phc_n3y95XLFqPzcgcJ34J7HKMCQrC7Ysi5WmGnvhwJbkaCy", CONSOLE_UI_URL = "http://ui:8270" }
+secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key" }

@@ -1,14 +1,17 @@
 """The lake's tables, shared by the pipelines and the console."""
 
-from std.os import getenv
+from std.os import getenv, setenv
 
-from iceberg.catalog.filesystem import FilesystemCatalog, Table
-from iceberg.io import FileIO
-from iceberg.json import json_quote
-from iceberg.schema import Schema
-from iceberg.transforms import PartitionField, PartitionSpec, parse_transform
-from iceberg.types import P_DATE, P_TIMESTAMPTZ
-from iceberg.values import Datum
+from morca.tables import (
+    BatchBuilder,
+    PartitionField,
+    PartitionSpec,
+    Schema,
+    Table,
+    load_dataset,
+    parse_transform,
+    table_exists,
+)
 
 comptime EVENTS = "gharchive.events"
 comptime REPOS = "mojo.repos"
@@ -20,8 +23,11 @@ comptime ACTIVITY = "mojo.activity"
 comptime RELEASES = "mojo.releases"
 comptime ACTIVITY_REPOS = "mojo.activity_repos"
 comptime TAGS = "mojo.tags"
+comptime CONTRIBUTORS = "mojo.contributors"
 comptime REPO_VERSIONS = "mojo.repo_versions"
 comptime REPO_DEPS = "mojo.repo_deps"
+comptime DEP_FORKS = "mojo.dep_forks"
+comptime DEP_NAMES = "mojo.dep_names"
 comptime CANDIDATES = "gharchive.candidates"
 comptime REPO_HOUR = "gharchive.repo_hour"
 comptime GH_RELEASES = "gharchive.releases"
@@ -29,6 +35,14 @@ comptime REPO_EMBEDDINGS = "mojo.repo_embeddings"
 comptime ISSUES = "mojo.issues"
 comptime LIVE_COMMITS = "mojo.live_commits"
 comptime LIVE_HEADS = "mojo.live_heads"
+comptime MEASURES = "mojo.measures"
+comptime REFRESHED = "mojo.refreshed"
+comptime DIGEST_MODULAR = "digest.modular"
+comptime DIGEST_DRAFTS = "digest.drafts"
+comptime DIGEST_ECOSYSTEM = "digest.ecosystem"
+comptime DIGEST_ISSUES = "digest.issues"
+comptime DIGEST_BROADCASTS = "digest.broadcasts"
+comptime DIGEST_SPOTLIGHTS = "digest.spotlights"
 
 comptime EVENTS_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -55,10 +69,13 @@ comptime REPOS_SCHEMA = (
     '{"id":11,"name":"language","required":false,"type":"string"},'
     '{"id":12,"name":"fork","required":false,"type":"boolean"},'
     '{"id":13,"name":"topics","required":false,"type":'
-    '{"type":"list","element-id":14,"element":"string","element-required":true}}]}'
+    '{"type":"list","element-id":14,"element":"string","element-required":true}},'
+    '{"id":15,"name":"repo_id","required":false,"type":"long"}]}'
 )
-"""mojo_history is keyed on `repo` (`owner/name`). `topics` came later
-(ensure_table adds it; rows from before read it as null)."""
+"""mojo_history is keyed on `repo` (`owner/name`), the name the repository
+was found under, which stays its key after a rename (`names.mojo`).
+`topics` and `repo_id` (GitHub's id) came later (ensure_table adds them;
+rows from before read them as null)."""
 
 comptime COMMITS_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -72,10 +89,12 @@ comptime COMMITS_SCHEMA = (
     '{"id":8,"name":"mojo_version","required":false,"type":"string"},'
     '{"id":9,"name":"version_source","required":false,"type":"string"},'
     '{"id":10,"name":"packaging","required":false,"type":"string"},'
-    '{"id":11,"name":"subject","required":false,"type":"string"}]}'
+    '{"id":11,"name":"subject","required":false,"type":"string"},'
+    '{"id":12,"name":"changes","required":false,"type":"string"}]}'
 )
-"""`packaging` and `subject` came later (ensure_table adds them; rows from
-before read them as null until mojo_retool reads their history again)."""
+"""`packaging`, `subject` and `changes` (`filemix.FileMix.encode`, #121)
+came later (ensure_table adds them; rows from before read them as null until
+mojo_retool reads their history again)."""
 
 comptime MIGRATIONS_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -98,7 +117,9 @@ comptime CHECKED_SCHEMA = (
     '{"id":6,"name":"first_seen","required":false,"type":"timestamptz"},'
     '{"id":7,"name":"sha","required":false,"type":"string"}]}'
 )
-"""Every candidate mojo_repos asked GitHub about, so it asks once."""
+"""Every candidate mojo_repos asked GitHub about, so it asks once (a
+`not mojo` that GitHub's search contradicts is asked again: the newest row
+wins, `detect.answer`)."""
 
 comptime REPO_STATS_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -119,11 +140,13 @@ comptime REPO_STATS_SCHEMA = (
     '{"id":15,"name":"description","required":false,"type":"string"},'
     '{"id":16,"name":"size_kb","required":false,"type":"long"},'
     '{"id":17,"name":"default_branch","required":false,"type":"string"},'
-    '{"id":18,"name":"renamed_to","required":false,"type":"string"}]}'
+    '{"id":18,"name":"renamed_to","required":false,"type":"string"},'
+    '{"id":19,"name":"repo_id","required":false,"type":"long"}]}'
 )
 """One row per repository per daily refresh (mojo_stats). `state` is `ok`,
 `renamed` (GitHub redirected to `renamed_to`), `gone` (404/410), `blocked`
-(451) or `error HTTP n`."""
+(451) or `error HTTP n`. `repo_id` is GitHub's id for the repository, which
+a rename keeps (null on rows from before it was recorded, #181)."""
 
 comptime ACTIVITY_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -182,6 +205,20 @@ comptime TAGS_SCHEMA = (
 (peeled), the tagger's date for an annotated tag or the commit's for a
 lightweight one, and the tooling, Mojo version and packaging at that commit when it
 is on the first-parent history mojo.commits has."""
+
+comptime CONTRIBUTORS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"repo","required":true,"type":"string"},'
+    '{"id":2,"name":"month","required":true,"type":"date"},'
+    '{"id":3,"name":"author","required":true,"type":"string"},'
+    '{"id":4,"name":"commits","required":true,"type":"long"}]}'
+)
+"""Each repository's contributors by month (mojo_history,
+`contributors.read_authors`): one row per (repository, month, person) with
+the commits they authored or co-authored that month, over every commit
+reachable from HEAD. `month` is its first day, by author time; `author` is
+`contributors.author_id`, a hash of the email (no emails or names are
+kept). Bots are left out."""
 
 comptime REPO_VERSIONS_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -242,6 +279,38 @@ under (`provides`; `package`, `recipe`, `pyproject` or `workspace`), with
 the table or requirements list (`section`) and the file. Which of them are
 Mojo libraries of the census, and the reverse counts, the console works out
 (`deps.resolve`), so they follow mojo.repos without a rerun."""
+
+comptime DEP_FORKS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"repo","required":true,"type":"string"},'
+    '{"id":2,"name":"fetched_at","required":true,"type":"timestamptz"},'
+    '{"id":3,"name":"state","required":true,"type":"string"},'
+    '{"id":4,"name":"fork","required":false,"type":"boolean"},'
+    '{"id":5,"name":"parent","required":false,"type":"string"},'
+    '{"id":6,"name":"source","required":false,"type":"string"}]}'
+)
+"""The GitHub repositories that census repositories name as dependencies
+(mojo.repo_deps' `dep_repo`) and that aren't census repositories
+themselves, asked about once each by mojo_stats: whether each is a `fork`,
+and its `parent` and the root of its fork network (`source`). `state` is
+mojo.repo_stats': `ok`, `gone`, `blocked` or `error HTTP n` (asked again).
+The console rolls a fork's dependents up into its source (`deps.resolve`)."""
+
+comptime DEP_NAMES_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"name","required":true,"type":"string"},'
+    '{"id":2,"name":"fetched_at","required":true,"type":"timestamptz"},'
+    '{"id":3,"name":"state","required":true,"type":"string"},'
+    '{"id":4,"name":"conda_forge","required":false,"type":"boolean"}]}'
+)
+"""The names of `conda` dependencies that the console would match to a
+census repository by name (`deps.conda_lookups`), by `deps.norm_name`,
+asked about by mojo_stats: whether conda-forge has a package of that name
+(`conda_forge`, from anaconda.org, under the name as normalised or as
+written). `state` is `ok` (answered) or `error HTTP n` / `error` (asked
+again the next day, `conda_forge` null). A name conda-forge has is its
+package, not the repository's, and doesn't resolve by name
+(`deps.resolve`); a name never answered counts as not conda-forge's."""
 
 comptime CANDIDATES_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -356,7 +425,7 @@ def _week_of_snapshots() -> Dict[String, String]:
 
 
 def events_properties() -> Dict[String, String]:
-    """gharchive.events' table properties beyond orca's defaults: a week of
+    """gharchive.events' table properties beyond morca's defaults: a week of
     snapshots, and zstd 9 rather than the default level: about 13% smaller,
     for 0.35 s more write time in an hour task of 2.4 s
     (magmalake/mojo-census#28). Needs iceberg-mojo's
@@ -415,6 +484,10 @@ def tags_schema() raises -> Schema:
     return Schema.parse(TAGS_SCHEMA)
 
 
+def contributors_schema() raises -> Schema:
+    return Schema.parse(CONTRIBUTORS_SCHEMA)
+
+
 def repo_versions_schema() raises -> Schema:
     return Schema.parse(REPO_VERSIONS_SCHEMA)
 
@@ -466,6 +539,223 @@ comptime LIVE_HEADS_SCHEMA = (
 rewritten whole by a poll that saw one move."""
 
 
+comptime REFRESHED_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"repo","required":true,"type":"string"},'
+    '{"id":2,"name":"head","required":false,"type":"string"},'
+    '{"id":3,"name":"read_at","required":false,"type":"timestamptz"},'
+    '{"id":4,"name":"tried_at","required":true,"type":"timestamptz"},'
+    '{"id":5,"name":"outcome","required":true,"type":"string"},'
+    '{"id":6,"name":"failures","required":true,"type":"long"},'
+    '{"id":7,"name":"error","required":false,"type":"string"}]}'
+)
+"""One row per repository mojo_refresh has tried to read again, rewritten
+whole by each run that read some (`refresh.mojo`): `head` is the
+default-branch head (from mojo.live_heads) its rows in mojo.commits,
+mojo.repo_versions and the other history tables were last read for, and
+`read_at` when; `tried_at` is the last try, `outcome` `ok` or `failed`,
+`failures` the failed tries since the last `ok` (the back-off) and `error`
+the last one's. A failed try keeps the `head` and `read_at` of the last
+good one. A repository with no row was read only by mojo_history,
+mojo_retool or mojo_versions."""
+
+
+comptime MEASURES_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"pipeline","required":true,"type":"string"},'
+    '{"id":2,"name":"run","required":true,"type":"long"},'
+    '{"id":3,"name":"name","required":true,"type":"string"},'
+    '{"id":4,"name":"value","required":true,"type":"double"},'
+    '{"id":5,"name":"unit","required":true,"type":"string"},'
+    '{"id":6,"name":"at","required":true,"type":"timestamptz"}]}'
+)
+"""One row per measurement a pipeline run took of itself (#124), appended
+by the step that measured it: `run` is morca's run number (0 for a run
+outside morca), `name` what was measured (`embed_texts_per_s`,
+`embed_model_load_s`), `value` in `unit`, `at` when. The How it works page
+shows the newest of each (`measures.latest_measures`)."""
+
+
+comptime DIGEST_MODULAR_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"fact_id","required":true,"type":"string"},'
+    '{"id":3,"name":"kind","required":true,"type":"string"},'
+    '{"id":4,"name":"product","required":true,"type":"string"},'
+    '{"id":5,"name":"area","required":false,"type":"string"},'
+    '{"id":6,"name":"at","required":false,"type":"timestamptz"},'
+    '{"id":7,"name":"sha","required":false,"type":"string"},'
+    '{"id":8,"name":"title","required":true,"type":"string"},'
+    '{"id":9,"name":"body","required":false,"type":"string"},'
+    '{"id":10,"name":"change","required":false,"type":"string"},'
+    '{"id":11,"name":"files","required":false,"type":"long"},'
+    '{"id":12,"name":"notes","required":false,"type":"boolean"},'
+    '{"id":13,"name":"url","required":false,"type":"string"}]}'
+)
+"""One row per fact of a week of modular/modular (`weekdigest.Fact`, which
+says what each column holds), written by weekly_digest's modular_week step
+and partitioned by `week` (`2026-W49`), so a rerun of a week replaces its
+rows."""
+
+comptime DIGEST_DRAFTS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"draft_id","required":true,"type":"string"},'
+    '{"id":3,"name":"created_at","required":true,"type":"timestamptz"},'
+    '{"id":4,"name":"status","required":true,"type":"string"},'
+    '{"id":5,"name":"model","required":true,"type":"string"},'
+    '{"id":6,"name":"prompt","required":true,"type":"string"},'
+    '{"id":7,"name":"raw","required":false,"type":"string"},'
+    '{"id":8,"name":"markdown","required":false,"type":"string"},'
+    '{"id":9,"name":"facts","required":true,"type":"long"},'
+    '{"id":10,"name":"bullets","required":true,"type":"long"},'
+    '{"id":11,"name":"dropped","required":true,"type":"long"},'
+    '{"id":12,"name":"input_tokens","required":true,"type":"long"},'
+    '{"id":13,"name":"output_tokens","required":true,"type":"long"},'
+    '{"id":14,"name":"calls","required":true,"type":"long"}]}'
+)
+"""One row per draft of a week's issue, appended by weekly_digest's
+draft_issue step, so a week drafted again keeps its earlier drafts and the
+newest `created_at` is the current one. `draft_id` is `<week>-<created_at
+in seconds>`; `status` is `ok`, or why there is no `markdown` (`no facts`);
+`prompt` is the request's system prompt and user message, and `raw` the
+model's JSON as it came back, both kept for audit; `facts` counts the
+facts sent, `bullets` the bullets kept and `dropped` those removed for
+citing no fact of the week; the tokens are summed over `calls` requests (2
+after a retry)."""
+
+
+def _week_spec() raises -> PartitionSpec:
+    return PartitionSpec(
+        0, [PartitionField.single(1, 1000, "week", parse_transform("identity"))]
+    )
+
+
+def digest_modular_schema() raises -> Schema:
+    return Schema.parse(DIGEST_MODULAR_SCHEMA)
+
+
+def digest_modular_spec() raises -> PartitionSpec:
+    """By `week`, as the pipeline is partitioned."""
+    return _week_spec()
+
+
+def digest_drafts_schema() raises -> Schema:
+    return Schema.parse(DIGEST_DRAFTS_SCHEMA)
+
+
+comptime DIGEST_ECOSYSTEM_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"kind","required":true,"type":"string"},'
+    '{"id":3,"name":"rank","required":true,"type":"long"},'
+    '{"id":4,"name":"repo","required":false,"type":"string"},'
+    '{"id":5,"name":"value","required":true,"type":"long"},'
+    '{"id":6,"name":"total","required":true,"type":"long"},'
+    '{"id":7,"name":"text","required":false,"type":"string"},'
+    '{"id":8,"name":"detail","required":false,"type":"string"},'
+    '{"id":9,"name":"url","required":false,"type":"string"}]}'
+)
+"""One row per fact of a week of the Mojo ecosystem as the census sees it
+(`ecosystem.EcoFact`, which says what each column holds), written by
+weekly_digest's ecosystem_week step and partitioned by `week`, so a rerun
+of a week replaces its rows."""
+
+
+def digest_ecosystem_schema() raises -> Schema:
+    return Schema.parse(DIGEST_ECOSYSTEM_SCHEMA)
+
+
+def digest_ecosystem_spec() raises -> PartitionSpec:
+    """By `week`, as the pipeline is partitioned."""
+    return _week_spec()
+
+
+comptime DIGEST_ISSUES_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"issue_id","required":true,"type":"string"},'
+    '{"id":3,"name":"created_at","required":true,"type":"timestamptz"},'
+    '{"id":4,"name":"title","required":true,"type":"string"},'
+    '{"id":5,"name":"summary","required":true,"type":"string"},'
+    '{"id":6,"name":"markdown","required":true,"type":"string"},'
+    '{"id":7,"name":"html","required":true,"type":"string"},'
+    '{"id":8,"name":"model","required":true,"type":"string"}]}'
+)
+"""One row per assembled issue of This Week in Mojo, appended by
+weekly_digest's draft_issue step: the modular section's draft and the
+ecosystem section, as Markdown (what an editor reads) and as the HTML the
+console serves at /weekly and in /weekly/feed.xml; weekly_digest's
+kit_broadcast step makes the week's newest one a draft broadcast in Kit
+(`digest.broadcasts`). A week assembled again keeps its earlier rows; the newest
+`created_at` is the current one. `issue_id` is the draft's id; `summary`
+is the intro, the feed item's description."""
+
+
+def digest_issues_schema() raises -> Schema:
+    return Schema.parse(DIGEST_ISSUES_SCHEMA)
+
+
+comptime DIGEST_BROADCASTS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"issue_id","required":true,"type":"string"},'
+    '{"id":3,"name":"broadcast_id","required":true,"type":"long"},'
+    '{"id":4,"name":"created_at","required":true,"type":"timestamptz"},'
+    '{"id":5,"name":"subject","required":true,"type":"string"},'
+    '{"id":6,"name":"how","required":true,"type":"string"}]}'
+)
+"""One row per week that has a draft broadcast in Kit, appended by
+weekly_digest's kit_broadcast step, which makes none for a week that has
+a row: at most one broadcast per week. `issue_id` is the issue it was made
+from (`digest.issues`), `broadcast_id` Kit's id, and `how` is `created`,
+or `found` when Kit already had a broadcast with the issue's subject."""
+
+
+def digest_broadcasts_schema() raises -> Schema:
+    return Schema.parse(DIGEST_BROADCASTS_SCHEMA)
+
+
+comptime DIGEST_SPOTLIGHTS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"week","required":true,"type":"string"},'
+    '{"id":2,"name":"created_at","required":true,"type":"timestamptz"},'
+    '{"id":3,"name":"status","required":true,"type":"string"},'
+    '{"id":4,"name":"repo","required":false,"type":"string"},'
+    '{"id":5,"name":"score","required":false,"type":"long"},'
+    '{"id":6,"name":"week_commits","required":false,"type":"long"},'
+    '{"id":7,"name":"stars_gained","required":false,"type":"long"},'
+    '{"id":8,"name":"stars","required":false,"type":"long"},'
+    '{"id":9,"name":"candidates","required":false,"type":"string"},'
+    '{"id":10,"name":"prompt","required":false,"type":"string"},'
+    '{"id":11,"name":"raw","required":false,"type":"string"},'
+    '{"id":12,"name":"markdown","required":false,"type":"string"},'
+    '{"id":13,"name":"model","required":false,"type":"string"},'
+    '{"id":14,"name":"input_tokens","required":false,"type":"long"},'
+    '{"id":15,"name":"output_tokens","required":false,"type":"long"},'
+    '{"id":16,"name":"source","required":true,"type":"string"}]}'
+)
+"""The Spotlight of each issue of This Week in Mojo: one row per attempt,
+appended by weekly_digest's spotlight step. `status` is `ok` (`repo` is
+the week's spotlight and `markdown` its section), `no candidate` (no
+library qualified) or `no text` (the model gave nothing usable; `raw` has
+its answer). A week's newest `ok` row is its spotlight, and a week that
+has one keeps it on a rerun. No library is the spotlight of two weeks: one
+named by a week's `ok` row isn't a candidate for another. `candidates` is
+the runners-up, best first, as `repo score` lines, for the editor.
+`source` is `auto` (picked and written by the step) or `editor:<user>`
+(taken from the editor's queue, `spotlight_queue`; `raw` is the text as
+saved)."""
+
+
+def digest_spotlights_schema() raises -> Schema:
+    return Schema.parse(DIGEST_SPOTLIGHTS_SCHEMA)
+
+
+def measures_schema() raises -> Schema:
+    return Schema.parse(MEASURES_SCHEMA)
+
+
 def live_commits_schema() raises -> Schema:
     return Schema.parse(LIVE_COMMITS_SCHEMA)
 
@@ -474,12 +764,24 @@ def live_heads_schema() raises -> Schema:
     return Schema.parse(LIVE_HEADS_SCHEMA)
 
 
+def refreshed_schema() raises -> Schema:
+    return Schema.parse(REFRESHED_SCHEMA)
+
+
 def repo_embeddings_schema() raises -> Schema:
     return Schema.parse(REPO_EMBEDDINGS_SCHEMA)
 
 
 def repo_deps_schema() raises -> Schema:
     return Schema.parse(REPO_DEPS_SCHEMA)
+
+
+def dep_forks_schema() raises -> Schema:
+    return Schema.parse(DEP_FORKS_SCHEMA)
+
+
+def dep_names_schema() raises -> Schema:
+    return Schema.parse(DEP_NAMES_SCHEMA)
 
 
 def checked_schema() raises -> Schema:
@@ -498,60 +800,89 @@ def migrations_schema() raises -> Schema:
     return Schema.parse(MIGRATIONS_SCHEMA)
 
 
-def ts(micros: Int64) -> Datum:
-    """A `timestamptz` value."""
-    return Datum.integral(P_TIMESTAMPTZ, micros)
-
-
-def date(days: Int64) -> Datum:
-    """A `date` value: days since 1970-01-01."""
-    return Datum.integral(P_DATE, days)
-
-
-def ts_or_null(micros: Int64) -> Datum:
-    if micros == 0:
-        return Datum.none()
-    return ts(micros)
-
-
-def json_strings(items: List[String]) -> String:
-    """A `list<string>` cell for `NestedBuilder.add`."""
-    var out = String("[")
-    for i in range(len(items)):
-        if i > 0:
-            out += ","
-        out += json_quote(items[i])
-    out += "]"
+def json_quote(s: String) -> String:
+    """`s` as a quoted, escaped JSON string."""
+    comptime HEX = "0123456789abcdef"
+    var out = String('"')
+    var b = s.as_bytes()
+    var start = 0
+    for k in range(len(b)):
+        var c = b[k]
+        var esc: String
+        if c == 0x22:
+            esc = '\\"'
+        elif c == 0x5C:
+            esc = "\\\\"
+        elif c == 0x0A:
+            esc = "\\n"
+        elif c == 0x0D:
+            esc = "\\r"
+        elif c == 0x09:
+            esc = "\\t"
+        elif c == 0x08:
+            esc = "\\b"
+        elif c == 0x0C:
+            esc = "\\f"
+        elif c < 0x20:
+            esc = String(
+                "\\u00", HEX[byte = Int(c >> 4)], HEX[byte = Int(c & 0xF)]
+            )
+        else:
+            continue
+        out += StringSpan(unsafe_from_utf8=Span(b)[start:k])
+        out += esc
+        start = k + 1
+    out += StringSpan(unsafe_from_utf8=Span(b)[start : len(b)])
+    out += '"'
     return out^
 
 
-def str_or_null(s: String) -> Datum:
+def add_ts_or_null(mut b: BatchBuilder, c: Int, micros: Int64) raises:
+    """A `timestamptz` value into column `c` of `b`, or a null for 0."""
+    if micros == 0:
+        b.add_null(c)
+    else:
+        b.add_int(c, micros)
+
+
+def add_str_or_null(mut b: BatchBuilder, c: Int, s: String) raises:
+    """A string into column `c` of `b`, or a null for an empty one."""
     if s.byte_length() == 0:
-        return Datum.none()
-    return Datum.string_(s)
+        b.add_null(c)
+    else:
+        b.add_str(c, s)
+
+
+def add_strs(
+    mut b: BatchBuilder, list_col: Int, element: Int, items: List[String]
+) raises:
+    """A `list<string>` value: `items` into `element` (the list's
+    `<name>.element` column), then the list `list_col` ended."""
+    for ref x in items:
+        b.add_str(element, x)
+    b.end_list(list_col)
 
 
 def warehouse() -> String:
-    """The lake: ORCA_WAREHOUSE (on AWS, the public bucket), else a directory."""
-    return getenv("ORCA_WAREHOUSE", "build/warehouse")
+    """The lake: MORCA_WAREHOUSE (on AWS, the public bucket), else a directory."""
+    return getenv("MORCA_WAREHOUSE", "build/warehouse")
+
+
+def _dataset(namespace: String, name: String) -> String:
+    """The dataset name, for `load_dataset` and `table_exists`, with
+    `MORCA_WAREHOUSE` set to `warehouse()` if it isn't (the console and the
+    tools run without morca, on the local default)."""
+    if not getenv("MORCA_WAREHOUSE"):
+        _ = setenv("MORCA_WAREHOUSE", warehouse())
+    return String(namespace, ".", name)
 
 
 def load(namespace: String, name: String) raises -> Table:
-    var root = warehouse()
-    if "://" in root and not root.startswith("file://"):
-        return FilesystemCatalog(String(root.rstrip("/")), FileIO()).load_table(
-            namespace, name
-        )
-    return FilesystemCatalog.local(root).load_table(namespace, name)
+    return load_dataset(_dataset(namespace, name))
 
 
 def exists(namespace: String, name: String) raises -> Bool:
-    var root = warehouse()
-    if "://" in root and not root.startswith("file://"):
-        return FilesystemCatalog(
-            String(root.rstrip("/")), FileIO()
-        ).table_exists(namespace, name)
-    return FilesystemCatalog.local(root).table_exists(namespace, name)
+    return table_exists(_dataset(namespace, name))
 
 
 def try_load(namespace: String, name: String) raises -> Optional[Table]:

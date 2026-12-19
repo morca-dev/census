@@ -9,19 +9,26 @@ from deps import (
     DEPENDS,
     PROVIDES,
     Dep,
+    ForkOf,
     RepoDep,
+    conda_lookups,
     declared_count,
     decode_deps,
     dedupe,
     encode_deps,
     github_repo,
+    github_shorthand,
     is_recipe,
     manifest_deps,
     most_depended,
+    names_mojo_pkg,
     norm_name,
     owner_of,
     resolve,
+    second_degree,
+    toolchain,
 )
+from versions import packages
 
 
 def _find(rows: List[Dep], relation: String, name: String, section: String = "") -> Int:
@@ -340,6 +347,345 @@ def test_resolve() raises:
     assert_true("modular/modular" not in g.used_by)
     assert_true("thatstoasty/floki" not in g.used_by)
     assert_equal(len(g.declared["thatstoasty/floki"]), 9)
+
+
+def _git(repo: String, url_repo: String) -> RepoDep:
+    """`repo` depending on the GitHub repository `url_repo` by URL."""
+    return RepoDep(repo, 0, Dep(DEPENDS, "git", String(url_repo.split("/")[1]), url_repo, "dependencies", "pixi.toml"))
+
+
+# Mosaad-M/requests' `mojoproject.toml`: its own name, its git
+# dependencies as GitHub's `owner/name` shorthand.
+comptime MOSAAD_REQUESTS = """[project]
+name = "requests"
+channels = ["conda-forge", "https://conda.modular.com/max"]
+platforms = ["osx-arm64", "linux-64"]
+
+[package]
+name = "requests"
+version = "1.12.0"
+
+[dependencies]
+mojo = ">=0.26.1"
+tls  = { git = "Mosaad-M/tls",      version = ">=1.12.0" }
+tcp  = { git = "Mosaad-M/tcp",      version = ">=2.2.0" }
+json = { git = "Mosaad-M/json",     version = ">=3.1.0" }
+"""
+
+
+def test_git_shorthand() raises:
+    assert_equal(github_shorthand("Mosaad-M/json"), "Mosaad-M/json")
+    assert_equal(github_shorthand(" o/duckdb.mojo.git "), "o/duckdb.mojo")
+    # Not a shorthand: a URL, a path, a host, two slashes, an owner GitHub
+    # wouldn't allow.
+    assert_equal(github_shorthand("https://example.com/o/r"), "")
+    assert_equal(github_shorthand("../json"), "")
+    assert_equal(github_shorthand("./json"), "")
+    assert_equal(github_shorthand("gitlab.com/o/r"), "")
+    assert_equal(github_shorthand("o/r/x"), "")
+    assert_equal(github_shorthand("o_x/r"), "")
+    assert_equal(github_shorthand("-o/r"), "")
+    assert_equal(github_shorthand("o/"), "")
+    assert_equal(github_shorthand("/r"), "")
+    assert_equal(github_shorthand("json"), "")
+    var rows = manifest_deps("mojoproject.toml", MOSAAD_REQUESTS)
+    var j = _find(rows, DEPENDS, "json")
+    assert_equal(rows[j].kind, "git")
+    assert_equal(rows[j].dep_repo, "Mosaad-M/json")
+    assert_equal(rows[_find(rows, DEPENDS, "tls")].dep_repo, "Mosaad-M/tls")
+
+
+def test_git_never_by_name() raises:
+    var repos: List[String] = ["ehsanmok/json", "Mosaad-M/requests", "Mosaad-M/tls", "Mosaad-M/tcp"]
+    # As read now: `json` names Mosaad-M/json, which isn't in the census;
+    # tls and tcp are.
+    var rows = _rows("Mosaad-M/requests", "mojoproject.toml", MOSAAD_REQUESTS)
+    var g = resolve(repos, rows)
+    ref req = g.depends_on["Mosaad-M/requests"]
+    assert_equal(len(req), 2)
+    assert_equal(req[0], "Mosaad-M/tcp")
+    assert_equal(req[1], "Mosaad-M/tls")
+    assert_true("ehsanmok/json" not in g.used_by)
+    # As stored before the shorthand was read: a git row with no
+    # repository doesn't fall back to its name.
+    var old = List[RepoDep]()
+    old.append(RepoDep("Mosaad-M/requests", 0, Dep(DEPENDS, "git", "json", "", "dependencies", "mojoproject.toml")))
+    assert_equal(len(resolve(repos, old).used_by), 0)
+    # Mosaad-M/json a fork of ehsanmok/json would roll up into it.
+    var forks = Dict[String, ForkOf]()
+    forks["mosaad-m/json"] = ForkOf("ehsanmok/json", "ehsanmok/json")
+    var f = resolve(repos, rows, forks)
+    assert_equal(len(f.via_forks["ehsanmok/json"]), 1)
+
+
+def test_pypi_by_pyproject_only() raises:
+    var repos: List[String] = [
+        "Mosaad-M/requests", "RalphWalters/MojoX", "abhisheksreesaila/omxcore", "a/app",
+    ]
+    var rows = List[RepoDep]()
+    # Mosaad-M/requests publishes `requests` as a pixi package; PyPI's
+    # `requests` isn't it.
+    rows.append(RepoDep("Mosaad-M/requests", 0, Dep(PROVIDES, "package", "requests", "", "package", "mojoproject.toml")))
+    # omxcore publishes `mxframe` from its pyproject: that can be PyPI's.
+    rows.append(RepoDep("abhisheksreesaila/omxcore", 0, Dep(PROVIDES, "pyproject", "mxframe", "", "project", "pyproject.toml")))
+    rows.extend(_rows("a/app", "requirements.txt", "requests>=2\nmojox\n"))
+    rows.append(RepoDep("a/app", 0, Dep(DEPENDS, "pypi", "MXFrame", "", "pypi-dependencies", "pixi.toml")))
+    var g = resolve(repos, rows)
+    # Not `requests` by the published name, not `mojox` by the repo's name.
+    ref app = g.depends_on["a/app"]
+    assert_equal(len(app), 1)
+    assert_equal(app[0], "abhisheksreesaila/omxcore")
+    assert_true("Mosaad-M/requests" not in g.used_by)
+    assert_true("RalphWalters/MojoX" not in g.used_by)
+    # The same names as conda packages still resolve (none is conda-forge's
+    # here).
+    var conda = List[RepoDep]()
+    conda.append(rows[0].copy())
+    conda.append(RepoDep("a/app", 0, Dep(DEPENDS, "conda", "requests", "", "dependencies", "pixi.toml")))
+    conda.append(RepoDep("a/app", 0, Dep(DEPENDS, "conda", "mojox", "", "dependencies", "pixi.toml")))
+    assert_equal(len(resolve(repos, conda).depends_on["a/app"]), 2)
+
+
+def _conda(repo: String, name: String) -> RepoDep:
+    """`repo` depending on the conda package `name`."""
+    return RepoDep(repo, 0, Dep(DEPENDS, "conda", name, "", "dependencies", "pixi.toml"))
+
+
+def test_conda_forge_names() raises:
+    var repos: List[String] = [
+        "ehsanmok/sqlite", "bgreni/EmberJson", "Lightbug-HQ/lightbug_http",
+        "Mosaad-M/requests", "a/app", "b/app",
+    ]
+    var rows = List[RepoDep]()
+    rows.append(RepoDep("ehsanmok/sqlite", 0, Dep(PROVIDES, "package", "sqlite", "", "package", "pixi.toml")))
+    rows.append(RepoDep("bgreni/EmberJson", 0, Dep(PROVIDES, "recipe", "emberjson", "", "package", "recipe.yaml")))
+    rows.append(RepoDep("Mosaad-M/requests", 0, Dep(PROVIDES, "package", "requests", "", "package", "mojoproject.toml")))
+    rows.append(_conda("a/app", "sqlite"))
+    rows.append(_conda("a/app", "emberjson"))
+    rows.append(_conda("a/app", "Lightbug_HTTP"))
+    rows.append(_conda("b/app", "requests"))
+    rows.append(_conda("b/app", "numpy"))
+    # ehsanmok/sqlite's own name isn't a dependency of it.
+    rows.append(_conda("ehsanmok/sqlite", "sqlite"))
+    # Without the conda-forge fact (mojo.dep_names empty, or no answer
+    # yet): as before.
+    var before = resolve(repos, rows)
+    assert_equal(len(before.depends_on["a/app"]), 3)
+    assert_equal(len(before.used_by["ehsanmok/sqlite"]), 1)
+    assert_equal(len(before.used_by["Mosaad-M/requests"]), 1)
+    # The names to ask about: those that resolve by name; numpy doesn't.
+    var ask = conda_lookups(repos, rows)
+    assert_equal(len(ask), 4)
+    assert_true("sqlite" in ask and "emberjson" in ask and "requests" in ask)
+    ref lb = ask["lightbug-http"]
+    assert_equal(len(lb), 2)
+    assert_equal(lb[0], "lightbug-http")
+    assert_equal(lb[1], "lightbug_http")
+    assert_true("numpy" not in ask)
+    # With it: sqlite and requests are conda-forge's; emberjson and
+    # lightbug_http (on modular-community) still resolve.
+    var forge = Dict[String, Bool]()
+    forge["sqlite"] = True
+    forge["requests"] = True
+    var g = resolve(repos, rows, conda_forge=forge)
+    ref app = g.depends_on["a/app"]
+    assert_equal(len(app), 2)
+    assert_equal(app[0], "bgreni/EmberJson")
+    assert_equal(app[1], "Lightbug-HQ/lightbug_http")
+    assert_true("ehsanmok/sqlite" not in g.used_by)
+    assert_true("Mosaad-M/requests" not in g.used_by)
+    assert_true("b/app" not in g.depends_on)
+    # A URL still resolves whatever the name.
+    rows.append(RepoDep("b/app", 0, Dep(DEPENDS, "git", "sqlite", "ehsanmok/sqlite", "dependencies", "pixi.toml")))
+    assert_equal(len(resolve(repos, rows, conda_forge=forge).used_by["ehsanmok/sqlite"]), 1)
+
+
+def _publishes(repo: String, name: String) -> RepoDep:
+    """`repo` publishing the package `name` from a recipe."""
+    return RepoDep(repo, 0, Dep(PROVIDES, "recipe", name, "", "package", "recipe.yaml"))
+
+
+def _copies(numojo_first: Bool) -> List[RepoDep]:
+    """NuMojo and a copy of it under another owner, both publishing
+    `numojo`; `mojo-net` published by three owners' repositories of that
+    name, two of which have a `grpc-mojo` that depends on it."""
+    var rows = List[RepoDep]()
+    if numojo_first:
+        rows.append(_publishes("Mojo-Numerics-and-Algorithms-group/NuMojo", "numojo"))
+        rows.append(_publishes("tendryAxel/numojo", "numojo"))
+    else:
+        rows.append(_publishes("tendryAxel/numojo", "numojo"))
+        rows.append(_publishes("Mojo-Numerics-and-Algorithms-group/NuMojo", "numojo"))
+    rows.append(_publishes("nsalerni/mojo-net", "mojo-net"))
+    rows.append(_publishes("antinuous/mojo-net", "mojo-net"))
+    rows.append(_publishes("amarbaro/mojo-net", "mojo-net"))
+    rows.append(_conda("idlab-discover/pyre", "numojo"))
+    rows.append(_conda("idlab-discover/pyre", "mojo-net"))
+    rows.append(_conda("nsalerni/grpc-mojo", "mojo-net"))
+    rows.append(_conda("antinuous/grpc-mojo", "mojo-net"))
+    # Its own name isn't a dependency of it.
+    rows.append(_conda("antinuous/mojo-net", "mojo-net"))
+    return rows^
+
+
+def test_several_repositories_of_a_published_name() raises:
+    var repos: List[String] = [
+        "tendryAxel/numojo", "Mojo-Numerics-and-Algorithms-group/NuMojo",
+        "nsalerni/mojo-net", "antinuous/mojo-net", "amarbaro/mojo-net",
+        "nsalerni/grpc-mojo", "Antinuous/grpc-mojo", "idlab-discover/pyre",
+    ]
+    var stars = Dict[String, Int64]()
+    stars["Mojo-Numerics-and-Algorithms-group/NuMojo"] = 250
+    stars["tendryAxel/numojo"] = 0
+    stars["nsalerni/mojo-net"] = 1
+    stars["antinuous/mojo-net"] = 1
+    stars["amarbaro/mojo-net"] = 1
+    # Whichever row comes first, the answer is the same.
+    for first in [True, False]:
+        var rows = _copies(first)
+        var g = resolve(repos, rows, stars=stars)
+        # Another owner's dependency: the one with the most stars; of
+        # three with as many, none.
+        ref pyre = g.depends_on["idlab-discover/pyre"]
+        assert_equal(len(pyre), 1)
+        assert_equal(pyre[0], "Mojo-Numerics-and-Algorithms-group/NuMojo")
+        assert_true("tendryAxel/numojo" not in g.used_by)
+        # An owner's dependency on a name the owner publishes: the owner's,
+        # whatever the stars and the case of the owner.
+        assert_equal(g.depends_on["nsalerni/grpc-mojo"][0], "nsalerni/mojo-net")
+        assert_equal(g.depends_on["Antinuous/grpc-mojo"][0], "antinuous/mojo-net")
+        assert_equal(len(g.used_by["nsalerni/mojo-net"]), 1)
+        assert_equal(len(g.used_by["antinuous/mojo-net"]), 1)
+        assert_true("amarbaro/mojo-net" not in g.used_by)
+        assert_true("antinuous/mojo-net" not in g.depends_on)
+        # More stars than any other decide for another owner, not for
+        # the owner's own.
+        var more = stars.copy()
+        more["amarbaro/mojo-net"] = 9
+        var h = resolve(repos, rows, stars=more)
+        assert_equal(len(h.depends_on["idlab-discover/pyre"]), 2)
+        assert_equal(len(h.used_by["amarbaro/mojo-net"]), 1)
+        assert_equal(h.used_by["amarbaro/mojo-net"][0], "idlab-discover/pyre")
+        assert_equal(h.depends_on["nsalerni/grpc-mojo"][0], "nsalerni/mojo-net")
+        # Without the stars nothing tells NuMojo from its copy: no link
+        # rather than one that depends on the rows' order.
+        var plain = resolve(repos, rows)
+        assert_true("idlab-discover/pyre" not in plain.depends_on)
+        assert_equal(plain.depends_on["Antinuous/grpc-mojo"][0], "antinuous/mojo-net")
+        # Both names are still asked about on conda-forge.
+        var ask = conda_lookups(repos, rows)
+        assert_equal(len(ask), 2)
+        assert_true("numojo" in ask and "mojo-net" in ask)
+        var forge = Dict[String, Bool]()
+        forge["mojo-net"] = True
+        var f = resolve(repos, rows, conda_forge=forge, stars=stars)
+        assert_true("nsalerni/grpc-mojo" not in f.depends_on)
+        assert_equal(len(f.depends_on["idlab-discover/pyre"]), 1)
+
+
+def test_modular_packages() raises:
+    # Everything conda.modular.com publishes is the toolchain, and the
+    # lock-file packages keep their order.
+    for n in [
+        "max", "max-all", "max-benchmark", "max-core", "max-pipelines",
+        "max-python", "max-serve", "mblack", "modular", "mojo",
+        "mojo-compiler", "mojo-dev", "mojo-jupyter", "mojo-python", "Mojo_Python",
+    ]:
+        assert_true(toolchain(n), n)
+    assert_true(not toolchain("mojo-learn"))
+    assert_true(not toolchain("emberjson"))
+    var p = packages()
+    assert_equal(len(p), 5)
+    assert_equal(p[0], "mojo-compiler")
+    assert_equal(p[4], "modular")
+    # Maucalderondelab/mojo-python isn't the dependency `mojo-python`.
+    var repos: List[String] = ["Maucalderondelab/mojo-python", "larsbx/finite-math-kernels"]
+    var rows = List[RepoDep]()
+    rows.append(_conda("larsbx/finite-math-kernels", "mojo-python"))
+    var g = resolve(repos, rows)
+    assert_equal(len(g.used_by), 0)
+    assert_true("larsbx/finite-math-kernels" not in g.declared)
+    # A pyproject that names only mojo-jupyter doesn't install Mojo.
+    assert_true(not names_mojo_pkg("requirements.txt", "mojo-jupyter\n"))
+    assert_true(names_mojo_pkg("requirements.txt", "mojo>=0.26\n"))
+
+
+def test_fork_roll_up() raises:
+    var repos: List[String] = ["up/lib", "a/app", "b/app", "c/app", "d/app"]
+    var rows = List[RepoDep]()
+    # a/app uses the library itself; b/app a direct fork of it; c/app a
+    # fork of that fork (its source is up/lib, its parent isn't a census
+    # repo); d/app both the library and a fork, which makes it direct.
+    rows.append(_git("a/app", "up/lib"))
+    rows.append(_git("b/app", "B/lib"))
+    rows.append(_git("c/app", "c/lib"))
+    rows.append(_git("d/app", "up/lib"))
+    rows.append(_git("d/app", "b/lib"))
+    # A fork of a repository outside the census, and a fork of the census
+    # repo that depends on it, roll up to nothing.
+    rows.append(_git("a/app", "x/other"))
+    rows.append(_git("up/lib", "e/fork-of-up"))
+    var forks = Dict[String, ForkOf]()
+    forks["b/lib"] = ForkOf("up/lib", "up/lib")
+    forks["c/lib"] = ForkOf("b/lib", "UP/lib")
+    forks["x/other"] = ForkOf("y/other", "y/other")
+    forks["e/fork-of-up"] = ForkOf("up/lib", "up/lib")
+    var g = resolve(repos, rows, forks)
+    ref users = g.used_by["up/lib"]
+    assert_equal(len(users), 4)
+    assert_equal(users[0], "a/app")
+    assert_equal(users[3], "d/app")
+    ref via = g.via_forks["up/lib"]
+    assert_equal(len(via), 2)
+    assert_equal(via[0], "b/app")
+    assert_equal(via[1], "c/app")
+    assert_equal(len(g.depends_on["c/app"]), 1)
+    assert_equal(g.depends_on["c/app"][0], "up/lib")
+    assert_true("up/lib" not in g.depends_on)
+    assert_equal(len(g.depends_on["a/app"]), 1)
+    # Without the forks, only the direct ones.
+    var plain = resolve(repos, rows)
+    assert_equal(len(plain.used_by["up/lib"]), 2)
+    assert_true("up/lib" not in plain.via_forks)
+
+
+def test_second_degree() raises:
+    var repos: List[String] = ["x/core", "a/mid", "b/mid", "c/top", "d/top", "e/both", "f/far"]
+    var rows = List[RepoDep]()
+    rows.append(_git("a/mid", "x/core"))
+    rows.append(_git("b/mid", "x/core"))
+    # c/top is reachable two ways (through a/mid and b/mid): counted once.
+    rows.append(_git("c/top", "a/mid"))
+    rows.append(_git("c/top", "b/mid"))
+    rows.append(_git("d/top", "b/mid"))
+    # e/both depends on x/core directly too: not second degree.
+    rows.append(_git("e/both", "x/core"))
+    rows.append(_git("e/both", "a/mid"))
+    # f/far is third degree: left out.
+    rows.append(_git("f/far", "c/top"))
+    # A cycle: x/core depends on c/top, which depends on it through a/mid.
+    rows.append(_git("x/core", "c/top"))
+    var g = resolve(repos, rows)
+    ref s = g.second["x/core"]
+    assert_equal(len(s), 2)
+    assert_equal(s[0], "c/top")
+    assert_equal(s[1], "d/top")
+    assert_equal(len(g.used_by["x/core"]), 3)
+    # c/top's dependents are f/far and x/core; through x/core come a/mid,
+    # b/mid and e/both, and through f/far nothing. c/top itself isn't its
+    # own second degree, though x/core leads back to it.
+    ref sc = g.second["c/top"]
+    assert_equal(len(sc), 3)
+    assert_equal(sc[0], "a/mid")
+    assert_equal(sc[1], "b/mid")
+    assert_equal(sc[2], "e/both")
+    # Nobody depends on f/far.
+    assert_true("f/far" not in g.second)
+    # A two-repo cycle: each other's direct dependent, no second degree.
+    var used = Dict[String, List[String]]()
+    used["p/one"] = ["p/two"]
+    used["p/two"] = ["p/one"]
+    assert_equal(len(second_degree("p/one", used)), 0)
 
 
 def test_most_depended() raises:

@@ -1,10 +1,12 @@
-"""HTTP: GH Archive files, and GitHub's REST API and raw files.
+"""HTTP: GH Archive files, GitHub's REST API and raw files, whether a
+package is on anaconda.org (`head_status`), and Modular Cloud's
+OpenAI-compatible inference API (`modular_chat`).
 
 Uses flare's blocking `HttpClient`, with a read timeout as well as the
 connect timeout: without one a stalled connection blocks a read forever
 (#49). `Download`, GH Archive's, also retries and resumes (`HttpSettings`,
 `retry`). GitHub calls send `GITHUB_TOKEN` when it
-is set (orca gives runs the secret registered with `--secret`); without it
+is set (morca gives runs the secret registered with `--secret`); without it
 the REST API allows 60 requests an hour, which is enough for a local run.
 """
 
@@ -178,8 +180,8 @@ def _content_range(v: String) -> Tuple[Int, Int]:
     try:
         if not v.startswith("bytes "):
             return (-1, -1)
-        var dash = v.find("-")
-        var slash = v.find("/")
+        var dash = v.find("-").or_else(-1)
+        var slash = v.find("/").or_else(-1)
         if dash < 0 or slash < dash:
             return (-1, -1)
         return (
@@ -383,7 +385,7 @@ def _pull(arg: OpaquePtr) -> OpaquePtr:
             _cell(sh[].have).store(Int64(sh[].size))
         else:
             var at = 0
-            var dst = UnsafePointer[UInt8, MutAnyOrigin](
+            var dst = Pointer[UInt8, MutAnyOrigin](
                 unsafe_from_address=sh[].region
             )
             while True:
@@ -483,7 +485,7 @@ struct Download(GzInput, Movable):
         hold it while this struct moves."""
         return Pointer[_Shared, MutUntrackedOrigin](unsafe_from_address=self.addr)
 
-    def __del__(deinit self):
+    def __deinit__(deinit self):
         # Ask the reader to stop between chunks, wait for it, then free.
         var st = _cell(
             Pointer[_Shared, MutUntrackedOrigin](
@@ -616,7 +618,7 @@ def github_graphql(body: String) raises -> Reply:
     budget of its own, not the REST API's."""
     var c = _client()
     var bytes = List[UInt8](body.as_bytes())
-    var req = Request(method="POST", url="https://api.github.com/graphql", body=bytes^)
+    var req = Request(method="POST", url="https://api.github.com/graphql", body=bytes)
     req.headers.set("User-Agent", USER_AGENT)
     req.headers.set("Content-Type", "application/json")
     var token = getenv("GITHUB_TOKEN")
@@ -632,6 +634,70 @@ def github_graphql(body: String) raises -> Reply:
     )
 
 
+comptime MODULAR_API = "https://api.modular.com"
+
+
+def modular_chat(body: String, timeout_ms: Int = 600_000) raises -> Reply:
+    """POST `body` to Modular Cloud's OpenAI-compatible chat completions
+    endpoint with `MODULAR_API_KEY` (morca gives runs the secret), else
+    `CENSUS_MODULAR_API_KEY` (cloud sessions don't pass every name to
+    commands), raising without either, and any status back as a `Reply`.
+    `MODULAR_API_URL` replaces the host, for a test's local server. The
+    reply is read whole, not streamed, so `timeout_ms` bounds each read: a
+    draft's answer, reasoning included, takes a minute or two."""
+    var key = getenv("MODULAR_API_KEY")
+    if not key:
+        key = getenv("CENSUS_MODULAR_API_KEY")
+    if not key:
+        raise Error("MODULAR_API_KEY (or CENSUS_MODULAR_API_KEY) is not set")
+    var c = _client(30_000, timeout_ms)
+    var url = String(getenv("MODULAR_API_URL", MODULAR_API).rstrip("/"), "/v1/chat/completions")
+    var req = Request(method="POST", url=url, body=List[UInt8](body.as_bytes()))
+    req.headers.set("User-Agent", USER_AGENT)
+    req.headers.set("Content-Type", "application/json")
+    req.headers.set("Authorization", String("Bearer ", key))
+    var resp = c.send(req)
+    return Reply(resp.status, resp.text(), -1, _header_int(resp, "retry-after"), -1)
+
+
+def kit(method: String, path: String, body: String = "") raises -> Reply:
+    """`method` on Kit's API v4 (`https://api.kit.com/v4<path>`) with
+    `KIT_API_KEY` (morca gives runs the secret), raising without it; any
+    status comes back as a `Reply`. `KIT_API_URL` replaces the host, for a
+    test's local server."""
+    var key = getenv("KIT_API_KEY")
+    if not key:
+        raise Error("KIT_API_KEY is not set")
+    var c = _client(30_000, 60_000)
+    var url = String(getenv("KIT_API_URL", "https://api.kit.com").rstrip("/"), "/v4", path)
+    var req = Request(method=method, url=url, body=List[UInt8](body.as_bytes()))
+    req.headers.set("User-Agent", USER_AGENT)
+    req.headers.set("Accept", "application/json")
+    if body:
+        req.headers.set("Content-Type", "application/json")
+    req.headers.set("X-Kit-Api-Key", key)
+    var resp = c.send(req)
+    return Reply(resp.status, resp.text(), -1, _header_int(resp, "retry-after"), -1)
+
+
+def morca_ui(method: String, path: String, body: String = "", token: String = "") raises -> Reply:
+    """`method` on the stack's morca UI (`CONSOLE_UI_URL`, else
+    `http://ui:8270`, its address inside the stack), with `token` as a
+    bearer token when there is one; any status comes back as a `Reply`.
+    The console's editor logs in and checks its users with it."""
+    var c = _client(5_000, 15_000)
+    var url = String(getenv("CONSOLE_UI_URL", "http://ui:8270").rstrip("/"), path)
+    var req = Request(method=method, url=url, body=List[UInt8](body.as_bytes()))
+    req.headers.set("User-Agent", USER_AGENT)
+    req.headers.set("Accept", "application/json")
+    if body:
+        req.headers.set("Content-Type", "application/json")
+    if token:
+        req.headers.set("Authorization", String("Bearer ", token))
+    var resp = c.send(req)
+    return Reply(resp.status, resp.text(), -1, -1, -1)
+
+
 def raw_file(repo: String, branch: String, file: String) raises -> String:
     """A file from raw.githubusercontent.com, or "" if it isn't there. These
     requests are not part of the REST API's rate limit and send no token."""
@@ -645,3 +711,23 @@ def raw_file(repo: String, branch: String, file: String) raises -> String:
     if resp.status != 200:
         return String()
     return resp.text()
+
+
+def head_status(url: String, timeout_ms: Int = 30_000) raises -> Int:
+    """The status a HEAD request to `url` gets, without the body (mojo_stats
+    asks anaconda.org whether a package exists, whose GET answers can be
+    megabytes). Connect and each read are bounded by `timeout_ms`."""
+    var c = _client(timeout_ms, timeout_ms)
+    var req = Request(method="HEAD", url=url)
+    req.headers.set("User-Agent", USER_AGENT)
+    return c.send(req).status
+
+
+def post_json(url: String, body: String, timeout_ms: Int = 10_000) raises -> Int:
+    """POST the JSON `body` to `url`; the status. Connect and each read are
+    bounded by `timeout_ms` (the console's PostHog events, `mcp_events`)."""
+    var c = _client(timeout_ms, timeout_ms)
+    var req = Request(method="POST", url=url, body=List[UInt8](body.as_bytes()))
+    req.headers.set("User-Agent", USER_AGENT)
+    req.headers.set("Content-Type", "application/json")
+    return c.send(req).status

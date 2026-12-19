@@ -6,10 +6,23 @@ reads the day's rows of `gharchive.candidates` (which gharchive's hour tasks
 wrote with `detect.scan_event` while they parsed the events), asks
 GitHub about the ones it hasn't asked about before (`detect.verify`), and
 appends the Mojo ones to `mojo.repos` and every answer to `mojo.checked`.
+A repository once answered `not mojo` is asked again when GitHub's search
+(below) later gives it as a Mojo one, at most once a week.
 A repository already in mojo.repos, read again just before the append, is
-never appended again.
+never appended again, nor is one GitHub gives the id of a row of it
+(`repo_id`): a renamed or transferred repository's events come under its
+new name (#181). Rows from before ids were recorded have none, so such a
+repository can be added again under its new name; mojo_stats records the
+same id for both, and the console shows them as one (`names.mojo`).
+mojo.repo_stats isn't read here: mojo_stats reads mojo.repos, and a read
+of what it writes would be a cycle, which morca refuses to register.
 mojo_history is keyed on `mojo.repos`' `repo` column, so each snapshot of
 it starts mojo_history for the repositories it adds.
+
+GH Archive's recent hours lack the events that named most candidates, so
+each run also asks GitHub's search for the `language:Mojo` repositories
+created that day (and, within a week of today, pushed since), whatever their
+name (`detect.search_candidates`), and checks them with the rest.
 
 GitHub allows 60 API requests an hour without a token, so a run checks at
 most `MOJO_REPOS_BUDGET` candidates (default 25, or 1000 with
@@ -20,27 +33,25 @@ run checks those first, whatever day it is for.
 
 from std.os import getenv, setenv
 
-from iceberg.batch import ColumnBuilder, NestedBuilder, batch_of, batch_of_columns
-from iceberg.nested import ColumnTree
-from iceberg.values import Datum
-from orca import Ctx, Daily, Day, Mapped, Pipeline, Step, orca_main
-from orca.civil import now
-from orca.tables import append, ensure_table, scan, table
+from morca import Ctx, Daily, Day, Mapped, Pipeline, Step, morca_main
+from morca.civil import now
+from morca.tables import BatchBuilder, append, ensure_table, scan, table
 from parquet import RecordBatch
 
-from cols import col, i64_at, str_at, str_range
-from detect import Candidate, RepoInfo, Verdict, verify
+from cols import col, i64_at, str_at
+from detect import Asked, Candidate, RepoInfo, Verdict, answer, note, search_candidates, to_ask, verify
 from hourindex import candidates_from
+from days import days_of
 from jscan import days_from_civil
+from names import NameRow, Names, names_from
 from lake import (
     CHECKED,
     CANDIDATES,
     REPOS,
+    add_str_or_null,
+    add_strs,
     checked_schema,
-    json_strings,
     repos_schema,
-    str_or_null,
-    ts,
 )
 
 
@@ -60,23 +71,28 @@ def _known(mut ctx: Ctx, dataset: String) raises -> Dict[String, Bool]:
     return out^
 
 
-@fieldwise_init
-struct _Asked(Copyable, Movable):
-    """The latest thing `mojo.checked` says about a repository."""
+def _names(mut ctx: Ctx, known: Dict[String, Bool]) raises -> Names:
+    """The repositories of mojo.repos with the GitHub ids its rows have (since
+    #181), so a candidate under a repository's new name isn't added again."""
+    var keys = List[String]()
+    for k in known.keys():
+        keys.append(k)
+    var rows = List[NameRow]()
+    var t = table(ctx, REPOS)
+    if t.metadata.has_current_snapshot and t.metadata.schema().has_field(15):
+        for b in t.scan().select(["repo", "repo_id"]).to_batches():
+            for r in range(b.num_rows):
+                var id = i64_at(b.column(1), r)
+                if id > 0:
+                    # An answered row of no day: it joins by id and names
+                    # the repository by its key.
+                    rows.append(NameRow(str_at(b.column(0), r), -1, "ok", "", id))
+    return names_from(keys, rows)
 
-    var at: Int64
-    var pending: Bool
-    """The latest answer is `unchecked`: no API budget was left for it."""
-    var candidate: Candidate
 
-
-def _asked(mut ctx: Ctx) raises -> Dict[String, _Asked]:
-    """The latest row of mojo.checked for each repository. The table is an
-    append-only log of answers (a repository can be `unchecked` on one day and
-    `mojo` on a later one), so the newest `checked_at` wins. The row keeps
-    the candidate's signals, first_seen and sha, which is all a later run
-    needs to check a repository that waited, without its day's events."""
-    var out = Dict[String, _Asked]()
+def _asked(mut ctx: Ctx) raises -> Dict[String, Asked]:
+    """The latest row of mojo.checked for each repository (`detect.answer`)."""
+    var out = Dict[String, Asked]()
     var t = table(ctx, CHECKED)
     if not t.metadata.has_current_snapshot:
         return out^
@@ -88,18 +104,17 @@ def _asked(mut ctx: Ctx) raises -> Dict[String, _Asked]:
         var c_first = col(b, "first_seen")
         var c_sha = col(b, "sha")
         for r in range(b.num_rows):
-            var repo = str_at(b.column(c_repo), r)
-            var at = i64_at(b.column(c_at), r)
-            if repo in out and out[repo].at > at:
-                continue
-            out[repo] = _Asked(
-                at,
-                str_at(b.column(c_out), r) == "unchecked",
-                Candidate(
-                    repo,
-                    str_at(b.column(c_sig), r),
-                    i64_at(b.column(c_first), r),
-                    str_at(b.column(c_sha), r),
+            answer(
+                out,
+                Asked(
+                    i64_at(b.column(c_at), r),
+                    str_at(b.column(c_out), r),
+                    Candidate(
+                        str_at(b.column(c_repo), r),
+                        str_at(b.column(c_sig), r),
+                        i64_at(b.column(c_first), r),
+                        str_at(b.column(c_sha), r),
+                    ),
                 ),
             )
     return out^
@@ -116,7 +131,7 @@ def _day_candidates(mut ctx: Ctx, d: Day) raises -> Dict[String, Candidate]:
     the order they were noticed, the earliest `first_seen`, the first
     `sha`."""
     # The table is partitioned by day on `hour`, so the range filter lets the
-    # scan skip every other day's files. `scan` is orca's: pinned to the
+    # scan skip every other day's files. `scan` is morca's: pinned to the
     # snapshot this step first saw, so a retry sees the same candidates.
     var lo = Int64(days_from_civil(d.year, d.month, d.day)) * 86_400_000_000
     var hi = lo + 86_400_000_000
@@ -145,20 +160,22 @@ struct _Found(Copyable, Movable):
 def _repos_batch(found: List[_Found], known: Dict[String, Bool]) raises -> Tuple[RecordBatch, Int]:
     """The rows of mojo.repos for the repositories of `found` that aren't in
     `known` (each once), and how many there are."""
-    var rs = repos_schema()
-    var c_repo = ColumnBuilder.of(rs, 1)
-    var c_created = ColumnBuilder.of(rs, 2)
-    var c_first = ColumnBuilder.of(rs, 3)
-    var c_found = ColumnBuilder.of(rs, 4)
-    var c_stars = ColumnBuilder.of(rs, 5)
-    var c_forks = ColumnBuilder.of(rs, 6)
-    var c_license = ColumnBuilder.of(rs, 7)
-    var c_branch = ColumnBuilder.of(rs, 8)
-    var c_desc = ColumnBuilder.of(rs, 9)
-    var c_size = ColumnBuilder.of(rs, 10)
-    var c_lang = ColumnBuilder.of(rs, 11)
-    var c_fork = ColumnBuilder.of(rs, 12)
-    var c_topics = NestedBuilder.of(rs, 13)
+    var b = BatchBuilder(repos_schema())
+    var c_repo = b.col("repo")
+    var c_created = b.col("created_at")
+    var c_first = b.col("first_seen")
+    var c_found = b.col("found_by")
+    var c_stars = b.col("stars")
+    var c_forks = b.col("forks")
+    var c_license = b.col("license")
+    var c_branch = b.col("default_branch")
+    var c_desc = b.col("description")
+    var c_size = b.col("size_kb")
+    var c_lang = b.col("language")
+    var c_fork = b.col("fork")
+    var c_topics = b.col("topics")
+    var c_topic = b.col("topics.element")
+    var c_id = b.col("repo_id")
     var n = 0
     var taken = Dict[String, Bool]()
     for ref f in found:
@@ -166,27 +183,25 @@ def _repos_batch(found: List[_Found], known: Dict[String, Bool]) raises -> Tuple
         if info.repo in known or info.repo in taken:
             continue
         taken[info.repo] = True
-        c_repo.add(Datum.string_(info.repo))
-        c_created.add(ts(info.created_at))
-        c_first.add(ts(f.candidate.first_seen))
-        c_found.add(Datum.string_(String(f.candidate.signals, " / ", f.how)))
-        c_stars.add(Datum.long_(info.stars))
-        c_forks.add(Datum.long_(info.forks))
-        c_license.add(str_or_null(info.license))
-        c_branch.add(str_or_null(info.default_branch))
-        c_desc.add(str_or_null(info.description))
-        c_size.add(Datum.long_(info.size_kb))
-        c_lang.add(str_or_null(info.language))
-        c_fork.add(Datum.bool_(info.fork))
-        c_topics.add(json_strings(info.topics))
+        b.add_str(c_repo, info.repo)
+        b.add_int(c_created, info.created_at)
+        b.add_int(c_first, f.candidate.first_seen)
+        b.add_str(c_found, String(f.candidate.signals, " / ", f.how))
+        b.add_int(c_stars, info.stars)
+        b.add_int(c_forks, info.forks)
+        add_str_or_null(b, c_license, info.license)
+        add_str_or_null(b, c_branch, info.default_branch)
+        add_str_or_null(b, c_desc, info.description)
+        b.add_int(c_size, info.size_kb)
+        add_str_or_null(b, c_lang, info.language)
+        b.add_bool(c_fork, info.fork)
+        add_strs(b, c_topics, c_topic, info.topics)
+        if info.id > 0:
+            b.add_int(c_id, info.id)
+        else:
+            b.add_null(c_id)
         n += 1
-    # `topics` is a list column, so this table's batch is built from column
-    # trees (`NestedBuilder`), not the flat `batch_of` used for the others.
-    var trees = List[ColumnTree]()
-    for ref c in [c_repo^, c_created^, c_first^, c_found^, c_stars^, c_forks^, c_license^, c_branch^, c_desc^, c_size^, c_lang^, c_fork^]:
-        trees.append(c.build_tree())
-    trees.append(c_topics.build())
-    return (batch_of_columns(trees^), n)
+    return (b^.build(), n)
 
 
 def find_repos(mut ctx: Ctx, d: Day) raises -> Int:
@@ -196,53 +211,58 @@ def find_repos(mut ctx: Ctx, d: Day) raises -> Int:
     added.
 
     Rerunning a day, or running overlapping days, adds nothing twice: a
-    repository already in `mojo.repos`, or already answered, is skipped."""
+    repository already in `mojo.repos`, or already answered, is skipped
+    (but for `detect.ask_again`)."""
     var found = _day_candidates(ctx, d)
     ctx.log(String(String(d), ": ", len(found), " candidates"))
+    # GH Archive no longer has the events that named most Mojo repositories
+    # (`detect.mojo`): GitHub's search for the day's `language:Mojo`
+    # repositories adds the ones whose name doesn't say so. A day within a
+    # week of today also asks for the ones pushed since.
+    var day = String(d)
+    var recent = days_of(day) >= Int64(now() // 86_400) - 7
+    var searched = search_candidates(day, recent)
+    if searched[1].byte_length() > 0:
+        ctx.log(String("GitHub search: ", searched[1], "; going on with what it gave"))
+    var from_search = 0
+    for ref c in searched[0]:
+        if c.repo not in found:
+            from_search += 1
+        note(found, c.repo, "search", c.first_seen)
+    ctx.log(String("GitHub search: ", len(searched[0]), " Mojo repositories, ", from_search, " not among the events' candidates"))
 
     # Leave out what an earlier day already settled: a repository already in
-    # mojo.repos, or one GitHub already answered about (`mojo`, `not mojo`,
-    # `fork` or `gone`, so each repository is asked about once, ever). Only an
-    # `unchecked` answer, which means no budget was left, is asked again.
+    # mojo.repos, or one GitHub already answered about (`mojo`, `fork` or
+    # `gone`), each asked about once. `unchecked`, which means no budget was
+    # left, is asked again, and so is `not mojo` when this run's search for
+    # `language:Mojo` gives the repository, at most once a week
+    # (`detect.ask_again`): a repository can start with a few `.mojo` files
+    # and become a Mojo one later. Its new answer is a newer row of
+    # mojo.checked, and if it is `mojo` the repository goes into mojo.repos
+    # as a new one does.
     var repos_t = ensure_table(ctx, REPOS, repos_schema())
     var checked_t = ensure_table(ctx, CHECKED, checked_schema())
     var known = _known(ctx, REPOS)
+    # A repository renamed or transferred since it was found shows up in
+    # the events under its new name; GitHub's id (below) says it is one of
+    # mojo.repos already.
+    var names = _names(ctx, known)
     var asked = _asked(ctx)
-    var todo = List[Candidate]()
-    for e in found.items():
-        if e.key in known:
-            continue
-        if e.key in asked and not asked[e.key].pending:
-            continue
-        todo.append(e.value.copy())
-    # Candidates an earlier run had no API budget for, from any day. Their
-    # signals and sha were kept in mojo.checked, so they are checked without
-    # reading the old day's candidates again.
-    for e in asked.items():
-        if e.value.pending and e.key not in found and e.key not in known:
-            todo.append(e.value.candidate.copy())
-    # Strongest signs first (`Candidate.rank`), so that when the budget runs
-    # out it is the weakest guesses (a repository whose name merely contains
-    # "mojo") that wait. An insertion sort: stable, and the list is small.
-    for i in range(1, len(todo)):
-        var j = i
-        while j > 0 and todo[j - 1].rank() > todo[j].rank():
-            todo.swap_elements(j - 1, j)
-            j -= 1
+    var checked_now = _now_micros()
+    var todo = to_ask(found, known, asked, checked_now)
 
     # Without a token GitHub allows 60 requests an hour and a check can take
     # more than one (the repository, then a pushed commit), so 25 candidates
     # keep a local run under it; a token allows 5000.
     var budget = Int(getenv("MOJO_REPOS_BUDGET", "1000" if getenv("GITHUB_TOKEN") else "25"))
-    var cs = checked_schema()
-    var k_repo = ColumnBuilder.of(cs, 1)
-    var k_at = ColumnBuilder.of(cs, 2)
-    var k_out = ColumnBuilder.of(cs, 3)
-    var k_sig = ColumnBuilder.of(cs, 4)
-    var k_how = ColumnBuilder.of(cs, 5)
-    var k_first = ColumnBuilder.of(cs, 6)
-    var k_sha = ColumnBuilder.of(cs, 7)
-    var checked_now = _now_micros()
+    var kb = BatchBuilder(checked_schema())
+    var k_repo = kb.col("repo")
+    var k_at = kb.col("checked_at")
+    var k_out = kb.col("outcome")
+    var k_sig = kb.col("signals")
+    var k_how = kb.col("how")
+    var k_first = kb.col("first_seen")
+    var k_sha = kb.col("sha")
     var asked_n = 0
     var found_mojo = List[_Found]()
     var added_names = Dict[String, Bool]()
@@ -277,7 +297,12 @@ def find_repos(mut ctx: Ctx, d: Day) raises -> Int:
                 # can differ from the event's after a rename or in case, so
                 # it is checked against `known` again, and against this run's
                 # additions.
-                if v.outcome == "mojo" and v.info.repo not in known and v.info.repo not in added_names:
+                # A new name of a repository mojo.repos has (GitHub's id,
+                # or a name mojo_stats saw) isn't added again either.
+                var have = names.known_as(v.info.repo, v.info.id)
+                if v.outcome == "mojo" and have.byte_length() > 0:
+                    ctx.log(String(c.repo, ": already in mojo.repos as ", have))
+                if v.outcome == "mojo" and have.byte_length() == 0 and v.info.repo not in known and v.info.repo not in added_names:
                     added_names[v.info.repo] = True
                     found_mojo.append(_Found(v.info.copy(), c.copy(), v.how))
                 # `remaining` is GitHub's X-RateLimit-Remaining: stop before
@@ -288,15 +313,15 @@ def find_repos(mut ctx: Ctx, d: Day) raises -> Int:
         # A candidate that was already waiting and still is gets no second
         # `unchecked` row, so the log doesn't grow by a row per run per
         # waiting candidate.
-        if outcome == "unchecked" and c.repo in asked and asked[c.repo].pending:
+        if outcome == "unchecked" and c.repo in asked and asked[c.repo].pending():
             continue  # already waiting
-        k_repo.add(Datum.string_(c.repo))
-        k_at.add(ts(checked_now))
-        k_out.add(Datum.string_(outcome))
-        k_sig.add(Datum.string_(c.signals))
-        k_how.add(str_or_null(how))
-        k_first.add(ts(c.first_seen))
-        k_sha.add(str_or_null(c.sha))
+        kb.add_str(k_repo, c.repo)
+        kb.add_int(k_at, checked_now)
+        kb.add_str(k_out, outcome)
+        kb.add_str(k_sig, c.signals)
+        add_str_or_null(kb, k_how, how)
+        kb.add_int(k_first, c.first_seen)
+        add_str_or_null(kb, k_sha, c.sha)
     var added = 0
     if len(found_mojo) > 0:
         # The checks can take many minutes, and other runs (another day's,
@@ -313,13 +338,13 @@ def find_repos(mut ctx: Ctx, d: Day) raises -> Int:
         if added > 0:
             var id = append(ctx, repos_t, [batch[0].copy()])
             ctx.log(String(added, " Mojo repositories added, snapshot ", id))
-    if len(k_repo) > 0:
-        _ = append(ctx, checked_t, [batch_of([k_repo^, k_at^, k_out^, k_sig^, k_how^, k_first^, k_sha^])])
+    if kb.rows() > 0:
+        _ = append(ctx, checked_t, [kb^.build()])
     return added
 
 
 # `Mapped` runs the step once per partition of a run, here a `Day`. Reads and
-# writes are declared so `orca.tables` can enforce them and the UI can draw
+# writes are declared so `morca.tables` can enforce them and the UI can draw
 # the lineage: CANDIDATES is only read (the sensor's dataset), and the two
 # tables are written. `retries=1` re-runs a failed attempt once in the run.
 comptime FindRepos = Step[
@@ -345,6 +370,6 @@ comptime MojoRepos = Pipeline[
 
 
 def main() raises:
-    if not getenv("ORCA_WAREHOUSE"):
-        _ = setenv("ORCA_WAREHOUSE", "build/warehouse")
-    orca_main[MojoRepos]()
+    if not getenv("MORCA_WAREHOUSE"):
+        _ = setenv("MORCA_WAREHOUSE", "build/warehouse")
+    morca_main[MojoRepos]()

@@ -4,6 +4,7 @@ pages only read; and how often it looks (`refresh_secs`)."""
 
 from std.os import getenv
 
+from contributors import RepoContributors, read_contributors
 from deps import Depended, most_depended
 from listing import NEW_30D, NEW_LAST_MONTH, NEW_MONTH
 from model import (
@@ -19,6 +20,8 @@ from model import (
     activity_months,
     histories,
     libraries,
+    merge_months,
+    merge_releases,
     migrations,
     gains_since,
     releases_all,
@@ -37,10 +40,13 @@ from overview import (
     unversioned,
 )
 
-from console_migrations import _migrations_body
-from issues import RepoIssues, read_issues
+from console_migrations_body import _migrations_body
+from measures import Measure, latest_measures
+from issues import RepoIssues, add_issue_months, read_issue_rows, summarize
 from similar import Embeddings, Neighbor, nearest, read_embeddings
 from categories import categorize
+from incidental import is_incidental, without_incidental
+from weekly_issues import WeeklyIssue, read_issues
 
 
 comptime REFRESH_SECS = 1800
@@ -49,6 +55,8 @@ comptime REFRESH_SECS = 1800
 comptime RETRY_SECS = 30
 """How soon to look again after a failed build or while nothing is built."""
 comptime RISING_SHOWN = 10
+comptime STARRED_SHOWN = 10
+"""How many repos Most stars lists."""
 comptime ACTIVE_SHOWN = 10
 comptime DEPENDED_SHOWN = 10
 
@@ -64,6 +72,8 @@ struct RepoData(Copyable, Movable):
     var acts: List[MonthActivity]
     var issues: RepoIssues
     """Its issues and pull requests (mojo.issues), summarized."""
+    var contributors: RepoContributors
+    """Its distinct commit authors, in all and by month (mojo.contributors)."""
 
     def __init__(out self):
         self.pts = List[Point]()
@@ -71,6 +81,13 @@ struct RepoData(Copyable, Movable):
         self.rels = List[Release]()
         self.acts = List[MonthActivity]()
         self.issues = RepoIssues()
+        self.contributors = RepoContributors.empty()
+
+
+def _duplicate(key: String, key_of: Dict[String, String], name_of: Dict[String, String]) -> Bool:
+    """Whether rows keyed `key` are a duplicate's: a name of a repo whose
+    rows are under another key (`Library.key`), so they're left out."""
+    return key not in key_of and key.lower() in name_of
 
 
 struct Cache(Movable):
@@ -97,6 +114,10 @@ struct Cache(Movable):
     var news: List[Int]
     """Bits of `listing.new_bit` for when each repo's first Mojo commit was."""
     var active: List[Bool]
+    var incidental: List[Bool]
+    """Whether each repo is incidental Mojo (`incidental.is_incidental`):
+    the Repos table, the Overview's numbers and its top tables leave those
+    out unless asked."""
     var ov: Overview
     var details: Dict[String, RepoData]
     """Per repo: the lists its page shows, all read at once at each build."""
@@ -122,6 +143,14 @@ struct Cache(Movable):
     var rising_score: List[Int64]
     var rising_stars: List[Int64]
     """Stars now."""
+    var starred: List[String]
+    """The `STARRED_SHOWN` repos with the most stars now."""
+    var starred_stars: List[Int64]
+    var starred_gain: List[Int64]
+    """Stars gained in the last 30 days."""
+    var starred_forks: List[Int64]
+    """Forks now."""
+    var starred_used_by: List[Int64]
     var depended: List[Depended]
     """The `DEPENDED_SHOWN` rows of Most depended on (`most_depended`):
     the repos the most census repos depend on, an owner's collapsed into
@@ -147,6 +176,15 @@ struct Cache(Movable):
     var categories: List[String]
     """Each repo's category key (`categories.categorize`), in `libs`' order;
     "" for one not embedded yet."""
+    var moved: Dict[String, String]
+    """A renamed or transferred repo's old names, lowercased, to its
+    current name, for the redirects from its old pages (#181)."""
+    var measures: Dict[String, Measure]
+    """The newest row of mojo.measures of each pipeline and name
+    (`measures.latest_of`), for How it works' numbers."""
+    var weekly: List[WeeklyIssue]
+    """Each week's issue of This Week in Mojo, newest first
+    (`weekly_issues.read_issues`)."""
 
     def __init__(out self):
         self.ready = False
@@ -162,6 +200,7 @@ struct Cache(Movable):
         self.est_families = List[String]()
         self.news = List[Int]()
         self.active = List[Bool]()
+        self.incidental = List[Bool]()
         self.ov = Overview()
         self.details = Dict[String, RepoData]()
         self.loaded = List[String]()
@@ -177,6 +216,11 @@ struct Cache(Movable):
         self.rising_used_by = List[Int64]()
         self.rising_score = List[Int64]()
         self.rising_stars = List[Int64]()
+        self.starred = List[String]()
+        self.starred_stars = List[Int64]()
+        self.starred_gain = List[Int64]()
+        self.starred_forks = List[Int64]()
+        self.starred_used_by = List[Int64]()
         self.depended = List[Depended]()
         self.sources = Sources()
         self.built_day = 0
@@ -189,11 +233,21 @@ struct Cache(Movable):
         self.embed_snapshot = -1
         self.emb = Embeddings()
         self.categories = List[String]()
+        self.moved = Dict[String, String]()
+        self.measures = Dict[String, Measure]()
+        self.weekly = List[WeeklyIssue]()
 
     def _build(mut self, today: Int, var src: Sources) raises:
         var b = Builder(today)
         var libs = libraries(b)
-        var ov = b.finish(len(libs))
+        var incidental = List[Bool]()
+        var skip = Dict[String, Bool]()
+        for ref l in libs:
+            var inc = is_incidental(l.found_by, l.mojo_lines, l.commits)
+            incidental.append(inc)
+            if inc:
+                skip[l.repo] = True
+        var ov = b.finish(len(libs), skip)
         # Per repo in `libs`' order (biggest first), joined by name: `b.accs`
         # is in mojo.repos' order, so its index is no repo's index in `libs`.
         var names = List[String]()
@@ -202,7 +256,26 @@ struct Cache(Movable):
         var recent = b.recent(names)
         var commits30 = recent.commits30.copy()
         var lines_delta = recent.lines_delta.copy()
-        var gains = gains_since(today - 30)
+        # The tables are keyed by the name a repo was found under (`key`),
+        # and the ones from GH Archive's events by the name it had on each
+        # day: both to the current name (#181). What its kept row's key has
+        # comes from that key only (another key of the same repo is a
+        # duplicate row, read again); the events of every name add up.
+        var key_of = Dict[String, String]()
+        var name_of = Dict[String, String]()
+        var moved = Dict[String, String]()
+        for ref l in libs:
+            key_of[l.key] = l.repo
+            name_of[l.repo.lower()] = l.repo
+            for ref a in l.aliases:
+                name_of[a.lower()] = l.repo
+                if a.lower() != l.repo.lower():
+                    moved[a.lower()] = l.repo
+        var gains = Dict[String, Gain]()
+        for e in gains_since(today - 30).items():
+            var cur = name_of.get(e.key.lower(), e.key)
+            var g = gains.get(cur, Gain(0, 0))
+            gains[cur] = Gain(g.stars + e.value.stars, g.forks + e.value.forks)
         var cutoff = Int64(today - ACTIVE_DAYS) * 86_400_000_000
         var lines = List[Int64]()
         var files = List[Int64]()
@@ -255,6 +328,18 @@ struct Cache(Movable):
         self.rising_used_by = List[Int64]()
         self.rising_score = List[Int64]()
         self.rising_stars = List[Int64]()
+        self.starred = List[String]()
+        self.starred_stars = List[Int64]()
+        self.starred_gain = List[Int64]()
+        self.starred_forks = List[Int64]()
+        self.starred_used_by = List[Int64]()
+        # The top tables rank no incidental repo.
+        score_list = without_incidental(score_list, incidental)
+        var top_stars = without_incidental(stars, incidental)
+        var top_commits30 = without_incidental(commits30, incidental)
+        var top_users = List[List[String]]()
+        for i in range(len(libs)):
+            top_users.append(List[String]() if incidental[i] else users[i].copy())
         for i in top_gains(score_list, RISING_SHOWN):
             var g = gains.get(libs[i].repo, Gain(0, 0))
             self.rising.append(libs[i].repo)
@@ -263,29 +348,61 @@ struct Cache(Movable):
             self.rising_used_by.append(Int64(len(libs[i].used_by)))
             self.rising_score.append(score_list[i])
             self.rising_stars.append(libs[i].stars)
-        self.depended = most_depended(names, users, stars, forks, DEPENDED_SHOWN)
+        for i in top_gains(top_stars, STARRED_SHOWN):
+            self.starred.append(libs[i].repo)
+            self.starred_stars.append(libs[i].stars)
+            self.starred_gain.append(gains.get(libs[i].repo, Gain(0, 0)).stars)
+            self.starred_forks.append(libs[i].forks)
+            self.starred_used_by.append(Int64(len(libs[i].used_by)))
+        self.depended = most_depended(names, top_users, stars, forks, DEPENDED_SHOWN)
         var details = Dict[String, RepoData]()
         for e in histories().items():
-            details[e.key] = RepoData()
-            details[e.key].pts = e.value.copy()
+            if _duplicate(e.key, key_of, name_of):
+                continue
+            var cur = key_of.get(e.key, e.key)
+            details[cur] = RepoData()
+            details[cur].pts = e.value.copy()
         var all_ms = migrations()
-        var rows = versions_of(all_ms)
+        var kept_ms = List[Migration]()
         for ref m in all_ms:
+            if _duplicate(m.repo, key_of, name_of):
+                continue
+            var mm = m.copy()
+            mm.repo = key_of.get(m.repo, m.repo)
+            kept_ms.append(mm^)
+        var rows = versions_of(kept_ms)
+        for ref m in kept_ms:
             if m.repo not in details:
                 details[m.repo] = RepoData()
             details[m.repo].ms.append(m.copy())
         for e in releases_all().items():
-            if e.key not in details:
-                details[e.key] = RepoData()
-            details[e.key].rels = e.value.copy()
+            var cur = name_of.get(e.key.lower(), e.key)
+            if cur not in details:
+                details[cur] = RepoData()
+            var prev = details[cur].rels.copy()
+            details[cur].rels = merge_releases(prev, e.value)
         for e in activity_all().items():
-            if e.key not in details:
-                details[e.key] = RepoData()
-            details[e.key].acts = e.value.copy()
-        for e in read_issues().items():
-            if e.key not in details:
-                details[e.key] = RepoData()
-            details[e.key].issues = e.value.copy()
+            var cur = name_of.get(e.key.lower(), e.key)
+            if cur not in details:
+                details[cur] = RepoData()
+            var prev = details[cur].acts.copy()
+            details[cur].acts = merge_months(prev, e.value)
+        var issue_rows = read_issue_rows()
+        add_issue_months(ov, issue_rows)
+        for e in summarize(issue_rows).items():
+            if _duplicate(e.key, key_of, name_of):
+                continue
+            var cur = key_of.get(e.key, e.key)
+            if cur not in details:
+                details[cur] = RepoData()
+            details[cur].issues = e.value.copy()
+        for e in read_contributors().items():
+            if _duplicate(e.key, key_of, name_of):
+                continue
+            var cur = key_of.get(e.key, e.key)
+            if cur not in details:
+                details[cur] = RepoData()
+            details[cur].contributors = e.value.copy()
         self.loaded = activity_months()
         self.migrations_body = _migrations_body(rows) if len(rows) > 0 else String()
         self.version_rows = rows^
@@ -294,7 +411,7 @@ struct Cache(Movable):
         self.active_repos = List[String]()
         self.active_commits = List[Int64]()
         self.active_lines = List[Int64]()
-        for i in top_gains(commits30, ACTIVE_SHOWN):
+        for i in top_gains(top_commits30, ACTIVE_SHOWN):
             self.active_repos.append(libs[i].repo)
             self.active_commits.append(commits30[i])
             self.active_lines.append(lines_delta[i])
@@ -310,12 +427,18 @@ struct Cache(Movable):
         self.est_families = est_families^
         self.news = news^
         self.active = active^
+        self.incidental = incidental^
         self.libs = libs^
         self.history = history^
         var keep = Dict[String, Bool]()
         for ref n in names:
             keep[n] = True
         var emb = read_embeddings()
+        for i in range(len(emb.repos)):
+            if emb.repos[i] in key_of:
+                emb.repos[i] = key_of[emb.repos[i]]
+            elif _duplicate(emb.repos[i], key_of, name_of):
+                emb.repos[i] = String()  # matches no repo
         self.similar = nearest(emb, keep)
         var cats = categorize(emb)
         self.categories = List[String]()
@@ -325,6 +448,9 @@ struct Cache(Movable):
         self.embed_rev = emb.model_rev
         self.embed_snapshot = emb.snapshot
         self.emb = emb^
+        self.moved = moved^
+        self.measures = latest_measures()
+        self.weekly = read_issues()
         self.repo_rows = b.repo_rows
         self.sources = src^
         self.built_day = today
@@ -337,6 +463,18 @@ struct Cache(Movable):
         for i in range(len(self.libs)):
             if self.libs[i].repo == repo:
                 return self.categories[i] if i < len(self.categories) else String()
+        return String()
+
+    def moved_to(self, repo: String) -> String:
+        """The current name of a repo `repo` is an old name of, or ""."""
+        return self.moved.get(repo.lower(), String())
+
+    def state_of(self, repo: String) -> String:
+        """mojo.repo_stats' latest `state` for a library (`ok`, `gone`, ...),
+        or "" for a repository that isn't one."""
+        for ref l in self.libs:
+            if l.repo == repo:
+                return l.state
         return String()
 
     def find(self, repo: String) -> Optional[Library]:

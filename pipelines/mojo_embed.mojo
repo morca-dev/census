@@ -1,11 +1,13 @@
 """Embeds every Mojo repository's name, description and topics into
 mojo.repo_embeddings, for similar repositories, semantic search and
-categories on the console.
+categories on the console, and records how fast it embedded (texts a
+second, and the model's load time) in mojo.measures.
 
 Daily partitions from 2026-11-10, each filled at 07:00 UTC, after
 mojo_stats has refreshed the descriptions (06:00). A run reads every
-repository's text (`mojo.repos`, overridden by its latest `ok` row of
-`mojo.repo_stats`), and embeds only the repositories whose text or model
+repository's text (`mojo.repos`, overridden by its latest `ok` or
+`renamed` row of `mojo.repo_stats`, a renamed repository under its new
+name), and embeds only the repositories whose text or model
 changed since their row was written: each row keeps `input_hash`, a hash of
 the text and of the model's weights. The others keep their rows, and a run
 with nothing new commits nothing. A repository gone from `mojo.repos` loses
@@ -18,7 +20,7 @@ image: a run downloads the files the directory lacks (133 MB, a few
 seconds) from MOJO_EMBED_MODEL_URL, BAAI/bge-small-en-v1.5 on Hugging Face
 pinned to a revision, and checks the weights' hash. That hash is the rows'
 `model_rev`, so new weights embed everything again on the next run (or at
-once: `orca backfill --rerun mojo_embed <day>`).
+once: `morca backfill --rerun mojo_embed <day>`).
 
 The table is unpartitioned and rewritten whole by each commit, one
 `overwrite` (`replace.replace_files`), as mojo_versions does.
@@ -31,9 +33,9 @@ from std.os import getenv, setenv
 from std.time import perf_counter_ns
 
 from encoder import Encoder
-from orca import Cron, Ctx, Current, Daily, Day, Mapped, Pipeline, Step, orca_main
-from orca.civil import now
-from orca.tables import ensure_table, scan, table
+from morca import Cron, Ctx, Current, Daily, Day, Mapped, Pipeline, Step, morca_main
+from morca.civil import now
+from morca.tables import FileChanges, commit, ensure_table, scan, table, write_files
 
 from cols import col, has_col, i32_at, str_at, strs_at
 from embedtext import (
@@ -44,7 +46,8 @@ from embedtext import (
     repo_input,
     vector_bytes,
 )
-from lake import REPOS, REPO_EMBEDDINGS, REPO_STATS, repo_embeddings_schema
+from lake import MEASURES, REPOS, REPO_EMBEDDINGS, REPO_STATS, measures_schema, repo_embeddings_schema
+from measures import EMBED_LOAD, EMBED_RATE, Measure, measures_batch
 from replace import replace_files
 from embedmodel import DEFAULT_MODEL, ensure_model, model_rev
 
@@ -53,15 +56,18 @@ comptime BATCH = 32
 
 @fieldwise_init
 struct _Text(Copyable, Movable):
+    var name: String  # its current name: GitHub's after a rename (#181)
     var description: String
     var topics: List[String]
     var as_of: Int64  # the repo_stats day it came from; -1 for mojo.repos
 
 
 def _texts(mut ctx: Ctx) raises -> Dict[String, _Text]:
-    """Each repository of `mojo.repos` with its description and topics, the
-    latest `ok` row of `mojo.repo_stats` winning over the row of
-    mojo.repos, which is as old as the repository's discovery."""
+    """Each repository of `mojo.repos` with its name, description and
+    topics, the latest row of `mojo.repo_stats` with an answer (`ok`, or
+    `renamed`: a renamed or transferred repository's new name and current
+    text, #181) winning over the row of mojo.repos, which is as old as the
+    repository's discovery."""
     var out = Dict[String, _Text]()
     var t = table(ctx, REPOS)
     for b in scan(ctx, t).to_batches():
@@ -70,9 +76,8 @@ def _texts(mut ctx: Ctx) raises -> Dict[String, _Text]:
         var c_topics = col(b, "topics") if has_col(b, "topics") else -1
         for r in range(b.num_rows):
             var topics = strs_at(b, c_topics, r) if c_topics >= 0 else List[String]()
-            out[str_at(b.column(c_repo), r)] = _Text(
-                str_at(b.column(c_desc), r), topics^, -1
-            )
+            var repo = str_at(b.column(c_repo), r)
+            out[repo] = _Text(repo, str_at(b.column(c_desc), r), topics^, -1)
     var stats: Optional[type_of(t)] = None
     try:
         stats = table(ctx, REPO_STATS)
@@ -85,15 +90,19 @@ def _texts(mut ctx: Ctx) raises -> Dict[String, _Text]:
             var c_state = col(b, "state")
             var c_desc = col(b, "description")
             var c_topics = col(b, "topics")
+            var c_new = col(b, "renamed_to")
             for r in range(b.num_rows):
                 var repo = str_at(b.column(c_repo), r)
-                if repo not in out or str_at(b.column(c_state), r) != "ok":
+                var state = str_at(b.column(c_state), r)
+                if repo not in out or (state != "ok" and state != "renamed"):
                     continue
                 var as_of = i32_at(b.column(c_as_of), r)
                 if as_of <= out[repo].as_of:
                     continue
+                var name = str_at(b.column(c_new), r) if state == "renamed" else repo
                 out[repo] = _Text(
-                    str_at(b.column(c_desc), r), strs_at(b, c_topics, r), as_of
+                    name if name.byte_length() > 0 else repo,
+                    str_at(b.column(c_desc), r), strs_at(b, c_topics, r), as_of,
                 )
     return out^
 
@@ -140,7 +149,7 @@ def embed(mut ctx: Ctx, d: Day) raises -> Int:
     var hashes = List[String]()
     for ref repo in repos:
         ref tx = texts[repo]
-        var input = repo_input(repo, tx.description, tx.topics)
+        var input = repo_input(tx.name, tx.description, tx.topics)
         var h = input_hash(input, rev)
         var prev = old.get(repo)
         if prev and prev.value().input_hash == h:
@@ -161,6 +170,7 @@ def embed(mut ctx: Ctx, d: Day) raises -> Int:
         return 0
 
     var embedded_at = now() * 1_000_000
+    var measured = List[Measure]()
     if len(todo) > 0:
         var t0 = perf_counter_ns()
         var enc = Encoder(dir)
@@ -174,15 +184,29 @@ def embed(mut ctx: Ctx, d: Day) raises -> Int:
                 todo[i], model, rev, hashes[i], inputs[i], dim,
                 vector_bytes(v, i * dim, dim), embedded_at,
             ))
+        var rate = Float64(len(todo)) / max(s, 1e-9)
         ctx.log(String(
             len(todo), " repositories embedded with ", model, " ", rev,
-            " (dim ", dim, ") in ", s, " s, ", Float64(len(todo)) / max(s, 1e-9),
+            " (dim ", dim, ") in ", s, " s, ", rate,
             " a second; model loaded in ", load_s, " s",
         ))
+        measured.append(Measure(ctx.pipeline, ctx.run, EMBED_RATE, rate, "texts/s", embedded_at))
+        measured.append(Measure(ctx.pipeline, ctx.run, EMBED_LOAD, load_s, "s", embedded_at))
     # One `overwrite` snapshot removing `files` and adding `out`; a retry
     # finds the commit its first attempt made. Safe because one run writes
     # the table at a time (max_runs 1).
     var id = replace_files(ctx, t, files, [embed_batch(out)])
+    # The run's two numbers, after the rows they measured are in: a retry
+    # that finds them committed re-embeds nothing, so it measures nothing.
+    # A plain `append` commit of new files: each row is one run's, so a
+    # rerun (a new run) adds its own beside the earlier runs' rather than
+    # replacing them. (`morca.tables.append` would replace the whole table,
+    # declared in replaces= below; `commit` recognises a retry's.)
+    if len(measured) > 0:
+        var mt = ensure_table(ctx, MEASURES, measures_schema())
+        var files = FileChanges()
+        files.added_data = write_files(mt, [measures_batch(measured)])
+        _ = commit(ctx, mt, "append", files^)
     ctx.log(String(
         String(d), ": ", len(repos), " repositories, ", len(todo), " embedded, ",
         len(out) - len(todo), " kept, ", dropped, " dropped; ", REPO_EMBEDDINGS,
@@ -202,10 +226,12 @@ comptime Embed = Step[
     retries=1,
     reads=[REPOS, REPO_STATS, REPO_EMBEDDINGS],
     # replaces=: a rerun rewrites these rows (replace.replace_files) rather than
-    # adding them again, so `orca backfill --rerun` needs no --allow-append.
-    # Under replaces=, an orca.tables `append` to them would replace whole
+    # adding them again, so `morca backfill --rerun` needs no --allow-append.
+    # Under replaces=, a morca.tables `append` to them would replace whole
     # partitions, other keys' rows included: keep writing through replace_files.
-    replaces=[REPO_EMBEDDINGS],
+    # mojo.measures is here for the same rerun check: a rerun adds its own
+    # run's rows (a `commit`, above), which aren't the earlier runs' again.
+    replaces=[REPO_EMBEDDINGS, MEASURES],
 ]
 # Daily at 07:00 UTC, an hour after mojo_stats. A day's run embeds what
 # changed since the last, so a missed day needs no catch-up.
@@ -214,12 +240,12 @@ comptime MojoEmbed = Pipeline[
     Embed,
     partitions=Daily["2026-11-10"],
     schedule=Cron["0 7 * * *"],
-    fills=Current,
+    fire=Current,
     catchup=False,
 ]
 
 
 def main() raises:
-    if not getenv("ORCA_WAREHOUSE"):
-        _ = setenv("ORCA_WAREHOUSE", "build/warehouse")
-    orca_main[MojoEmbed]()
+    if not getenv("MORCA_WAREHOUSE"):
+        _ = setenv("MORCA_WAREHOUSE", "build/warehouse")
+    morca_main[MojoEmbed]()

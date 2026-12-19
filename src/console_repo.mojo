@@ -1,21 +1,25 @@
 """The console's page of one repo (`/repos/<owner>/<name>`): its title block,
-lines of Mojo over time, dependencies, similar repos, stars per month,
-releases and tags, issues and pull requests, migrations and latest commits."""
+lines of Mojo, commits and issues over time (as tabs, `?chart=`), dependencies, similar repos, stars per month,
+contributors per month, releases and tags, issues and pull requests, migrations and latest commits."""
 
-from flare.http import Request, Response, html_escape, internal_error, not_found
+from flare.http import Request, Response, html_escape, internal_error, not_found, redirect
+from contributors import RepoContributors
 from days import day_text
-from model import Library, MonthActivity, Point, day
+from deps import other_owners
+from incidental import incidental_why, is_incidental
+from model import Library, MonthActivity, Point, day, gone_from_github
 from similar import Neighbor
 from categories import CATEGORIES_VERSION, VOTERS, category_title
-from committype import commit_type_keys, commit_type_title, commit_types, has_subjects
-from overview import tool_code, unversioned
+from committype import commit_type_keys, commit_type_title, has_subjects, typed_commits
+from overview import DAY_US, month_label, month_of_days, tool_code, unversioned
 from versions import source_label, usable
 
-from console_cache import Cache
+from console_badge import badges_section
+from console_cache import Cache, RepoData
 from issues import IssueRow, RepoIssues
-from console_how import ORCA_UI
-from console_layout import _age, _chips, _empty, _n, _now_days, _or_dash, _page, _this_month
-from console_migrations import _line_chart
+from console_how import MORCA_UI
+from console_layout import GONE_TITLE, _age, _chips, _empty, _help, _n, _now_days, _or_dash, _page, _this_month
+from console_migrations_body import _line_chart
 
 
 comptime COMMITS_SHOWN = 50
@@ -49,6 +53,251 @@ def _chart(points: List[Point]) -> String:
         "<polyline fill=none stroke='var(--ember)' stroke-width=2 stroke-linejoin=round points='", pts, "'/></svg>",
         "<p class=mute>", day(t0), " to ", day(t1), "; peak ", _n(top), " lines</p></div>",
     )
+
+
+@fieldwise_init
+struct Months(Copyable, Movable):
+    """A run of months, `first` to `last` (months since 1970-01); `last` is
+    -1 when there is none."""
+
+    var first: Int
+    var last: Int
+
+    def count(self) -> Int:
+        return max(self.last - self.first + 1, 0)
+
+
+def _month_of(at: Int64) -> Int:
+    """Months since 1970-01 of `at` (microseconds since the epoch)."""
+    return month_of_days(Int(at // DAY_US))
+
+
+def month_span(series: List[List[Int64]]) -> Months:
+    """The months from the earliest to the latest time in `series`
+    (microseconds; 0 for none, left out)."""
+    var first = -1
+    var last = -1
+    for ref s in series:
+        for t in s:
+            if t <= 0:
+                continue
+            var m = _month_of(t)
+            if first < 0 or m < first:
+                first = m
+            last = max(last, m)
+    if last < 0:
+        return Months(0, -1)
+    return Months(first, last)
+
+
+def month_counts(times: List[Int64], span: Months) -> List[Int]:
+    """How many of `times` fall in each month of `span`."""
+    var out = List[Int](length=span.count(), fill=0)
+    for t in times:
+        if t <= 0:
+            continue
+        var k = _month_of(t) - span.first
+        if k >= 0 and k < len(out):
+            out[k] += 1
+    return out^
+
+
+def commit_times(pts: List[Point]) -> List[Int64]:
+    var out = List[Int64]()
+    for ref p in pts:
+        out.append(p.at)
+    return out^
+
+
+def _cum_chart(
+    series: List[List[Int64]],
+    names: List[String],
+    colors: List[String],
+    aria: String,
+    note: String,
+) -> String:
+    """Each of `series` (times in microseconds) counted up over time, one
+    line each, the first with the area under it, in the style of `_chart`;
+    `note` (HTML) follows the date range."""
+    var sorted = List[List[Int64]]()
+    var t0 = Int64(0)
+    var t1 = Int64(0)
+    var top = 1
+    var seen = False
+    for ref s in series:
+        var x = List[Int64]()
+        for t in s:
+            if t > 0:
+                x.append(t)
+        sort(x)
+        if len(x) > 0:
+            if not seen or x[0] < t0:
+                t0 = x[0]
+            if not seen or x[len(x) - 1] > t1:
+                t1 = x[len(x) - 1]
+            seen = True
+        top = max(top, len(x))
+        sorted.append(x^)
+    var w = 900
+    var h = 180
+    var span = max(t1 - t0, Int64(1))
+    var svg = String(
+        "<div class=card><svg viewBox='-4 -4 ", w + 8, " ", h + 8, "' role=img aria-label='",
+        html_escape(aria), "'>",
+    )
+    var legend = String("<ul class=legend>")
+    for si in range(len(sorted)):
+        ref x = sorted[si]
+        var color = colors[si] if si < len(colors) else String("var(--c", si % 6, ")")
+        var n = len(x)
+        var pts = String()
+        var first_x = 0
+        var y = h
+        for i in range(n):
+            var px = Int((x[i] - t0) * Int64(w) // span)
+            if i == 0:
+                first_x = px
+                pts.write(px, ",", h, " ")
+            # One point per pixel column: the count at its last time.
+            if i + 1 < n and Int((x[i + 1] - t0) * Int64(w) // span) == px:
+                continue
+            y = h - (i + 1) * (h - 10) // top
+            pts.write(px, ",", y, " ")
+        if n > 0:
+            pts.write(w, ",", y)
+            if si == 0:
+                svg.write(
+                    "<polygon fill='", color, "' fill-opacity='.12' points='", first_x, ",", h, " ", pts,
+                    " ", w, ",", h, "'/>",
+                )
+            svg.write(
+                "<polyline fill=none stroke='", color,
+                "' stroke-width=2 stroke-linejoin=round points='", pts, "'/>",
+            )
+        legend.write(
+            "<li><i style='background:", color, "'></i>", html_escape(names[si] if si < len(names) else String()),
+            " <b>", _n(Int64(n)), "</b></li>",
+        )
+    svg.write("</svg>")
+    legend.write("</ul>")
+    return String(
+        svg, legend if len(sorted) > 1 else String(),
+        "<p class=mute>", day(t0), " to ", day(t1), "; ", note, "</p></div>",
+    )
+
+
+def chart_view(param: String) -> String:
+    """The tab of the chart over time `?chart=` names (`commits`, `issues`),
+    else the default, `lines` (Lines of Mojo)."""
+    if param == "commits" or param == "issues":
+        return param
+    return String("lines")
+
+
+comptime OVER_TIME_HELP = (
+    "<b>Lines of Mojo</b>: its lines of Mojo at each commit mojo_history read."
+    " <b>Commits</b>: those commits (the first-parent history from HEAD) counted up over time;"
+    " the total is the Commits tile's."
+    " <b>Issues</b>: issues and pull requests together (GitHub's issues list has both), counted"
+    " up over time by when they were opened, and beside them the ones closed or merged;"
+    " from mojo.issues, once mojo_issues has read the repo."
+)
+
+
+def _tab(repo: String, view: String, label: String, on: Bool) -> String:
+    """A tab of `_over_time`: a link to the page with that chart, so it works
+    without JS, which then switches the panels in place."""
+    return String(
+        "<a role=tab id='tab-", view, "' data-view=", view, " href='/repos/", html_escape(repo),
+        String("?chart=", view) if view != "lines" else String(), "#over-time' aria-selected=",
+        "true" if on else "false", " aria-controls='chart-", view, "'>", label, "</a>",
+    )
+
+
+def _count_label(title: String, n: Int64) -> String:
+    return String(title, " <span class=mute>&middot; ", _n(n), "</span>")
+
+
+comptime TABS_JS = (
+    "<script>(()=>{const s=document.getElementById('over-time');if(!s)return;"
+    "const ts=s.querySelectorAll('[role=tab]');ts.forEach(t=>t.addEventListener('click',e=>{"
+    "if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button)return;e.preventDefault();"
+    "ts.forEach(o=>{const on=o===t;o.setAttribute('aria-selected',String(on));"
+    "document.getElementById(o.getAttribute('aria-controls')).hidden=!on});"
+    "const u=new URL(location.href),v=t.dataset.view;"
+    "if(v==='lines')u.searchParams.delete('chart');else u.searchParams.set('chart',v);"
+    "history.replaceState(null,'',u.pathname+u.search+u.hash)}))})()</script>"
+)
+"""Switches `_over_time`'s tabs without a reload, keeping `?chart=` in the
+address; without JS each tab is a link to the page with its chart."""
+
+
+def over_time(repo: String, l: Library, data: RepoData, view: String) -> String:
+    """The tabs "Lines of Mojo · n | Commits · n | Issues · n" and their
+    charts, `view`'s shown: Lines of Mojo (`_chart`), the commits counted up
+    over time, and the issues and pull requests opened and closed (the empty
+    state before mojo_issues has read the repo)."""
+    ref x = data.issues
+    var read = x.total() > 0
+    var h = String(
+        "<section id=over-time><div class=tabbar><div class=tabs role=tablist aria-label='Over time'>",
+        _tab(repo, "lines", _count_label("Lines of Mojo", l.mojo_lines), view == "lines"),
+        _tab(repo, "commits", _count_label("Commits", Int64(l.commits)), view == "commits"),
+        _tab(
+            repo, "issues",
+            _count_label("Issues", Int64(x.total())) if read else String(
+                "Issues <span class=mute>&middot; &ndash;</span>"
+            ),
+            view == "issues",
+        ),
+        "</div>", _help("over-time-help", "these charts", OVER_TIME_HELP), "</div>",
+    )
+    h.write(
+        "<div id=chart-lines role=tabpanel aria-labelledby=tab-lines", " hidden" if view != "lines" else "", ">",
+        _chart(data.pts), "</div>",
+    )
+    h.write(
+        "<div id=chart-commits role=tabpanel aria-labelledby=tab-commits", " hidden" if view != "commits" else "", ">",
+    )
+    if len(data.pts) == 0:
+        h.write(_empty("No commits read yet", "The history pipeline hasn't reached this repository."))
+    else:
+        var series = List[List[Int64]]()
+        series.append(commit_times(data.pts))
+        var names: List[String] = ["Commits"]
+        var colors: List[String] = ["var(--ember)"]
+        h.write(
+            _cum_chart(
+                series, names, colors, "commits over time",
+                String(_n(Int64(l.commits)), " commits, counted up by commit date"),
+            )
+        )
+    h.write(
+        "</div><div id=chart-issues role=tabpanel aria-labelledby=tab-issues", " hidden" if view != "issues" else "", ">",
+    )
+    if not read:
+        h.write(_empty("No issues read yet", String(
+            "<a href='", MORCA_UI, "/pipelines/mojo_issues' rel=noopener>mojo_issues</a>",
+            " hasn't read this repository's issues and pull requests yet.",
+        )))
+    else:
+        var series = List[List[Int64]]()
+        series.append(x.opened_at.copy())
+        series.append(x.closed_at.copy())
+        var names: List[String] = ["Opened", "Closed or merged"]
+        var colors: List[String] = ["var(--c0)", "var(--c2)"]
+        h.write(
+            _cum_chart(
+                series, names, colors, "issues and pull requests opened and closed over time",
+                String(
+                    _n(Int64(x.total())), " issues and pull requests opened (",
+                    _n(Int64(x.open_issues + x.closed_issues)), " issues, ",
+                    _n(Int64(x.open_prs + x.merged_prs + x.closed_prs)), " pull requests), from GitHub by mojo_issues",
+                ),
+            )
+        )
+    h.write("</div></section>", TABS_JS)
+    return h^
 
 
 comptime RELEASES_SHOWN = 30
@@ -100,6 +349,21 @@ def _deps_stat(l: Library) -> String:
     )
 
 
+def _used_by_stat(l: Library) -> String:
+    """The "Used by" tile, which counts the dependents through a fork of it
+    too, and beside it the second degree, when it has dependents."""
+    var note = String("census repos that depend on it")
+    if len(l.used_by) > 0:
+        note.write(" (", len(other_owners(l.repo, l.used_by)), " from other owners")
+        if len(l.used_by_forks) > 0:
+            note.write(", ", len(l.used_by_forks), " through forks")
+        note.write(")")
+    var h = _stat("Used by", _n(Int64(len(l.used_by))), note)
+    if len(l.used_by) > 0:
+        h += _stat("Second degree", _n(Int64(len(l.second_degree))), "more that depend on those")
+    return h^
+
+
 def _repo_links(repos: List[String]) -> String:
     """Repos as links to their pages, comma-separated."""
     var h = String()
@@ -111,14 +375,24 @@ def _repo_links(repos: List[String]) -> String:
 
 
 def _deps_section(l: Library) -> String:
-    """What it depends on and what depends on it, when there is any."""
-    if len(l.declared) == 0 and len(l.used_by) == 0:
-        return String()
+    """What it depends on and what depends on it. `#used-by`, where its
+    badge links, is always there: with the dependents (the badge's number), how many
+    of them are from other owners, or that there are none yet."""
     var h = String("<h2>Dependencies</h2><div class=prose>")
     if len(l.depends_on) > 0:
         h.write("<p>Depends on ", _repo_links(l.depends_on), ".</p>")
     if len(l.used_by) > 0:
-        h.write("<p>Used by ", _repo_links(l.used_by), ".</p>")
+        var others = len(other_owners(l.repo, l.used_by))
+        h.write(
+            "<p id=used-by>Used by ", len(l.used_by), " census repo" if len(l.used_by) == 1 else " census repos",
+            ", ", others, " from other owners: ", _repo_links(l.used_by), ".</p>",
+        )
+    else:
+        h.write("<p id=used-by class=mute>No census repo depends on it yet.</p>")
+    if len(l.used_by_forks) > 0:
+        h.write("<p>Through a fork of it: ", _repo_links(l.used_by_forks), ".</p>")
+    if len(l.second_degree) > 0:
+        h.write("<p>Through those (second degree): ", _repo_links(l.second_degree), ".</p>")
     if len(l.declared) > 0:
         h.write("<p class=mute>Declared in its manifests at HEAD (toolchain left out): ")
         for i in range(len(l.declared)):
@@ -146,6 +420,19 @@ def _category_stat(key: String) -> String:
     )
 
 
+def _gh_link(gh: String, path: String, text: String, cls: String = "") -> String:
+    """A link to `path` in the repository on GitHub (`gh`, its URL); when
+    `gh` is empty, because GitHub no longer has the repository, `text`
+    without a link, which says so on hover."""
+    var c = String(" class='", cls, "'") if cls.byte_length() > 0 else String()
+    if gh.byte_length() == 0:
+        return String(
+            "<span", String(" class='", cls, " gone'") if cls.byte_length() > 0 else String(" class=gone"),
+            " title='", GONE_TITLE, "'>", text, "</span>",
+        )
+    return String("<a", c, " href='", gh, path, "' rel=noopener>", text, "</a>")
+
+
 def _issue_rows(rows: List[IssueRow], gh: String, pr: Bool) -> String:
     var h = String(
         "<div class=tbl><table><thead><tr><th>#</th><th>Title</th><th>",
@@ -160,8 +447,8 @@ def _issue_rows(rows: List[IssueRow], gh: String, pr: Bool) -> String:
         for i in range(min(len(r.labels), 3)):
             labels.write(" <span class=chip>", html_escape(r.labels[i]), "</span>")
         h.write(
-            "<tr><td class=mono><a href='", gh, "/", "pull" if pr else "issues", "/", r.number,
-            "' rel=noopener>", r.number, "</a></td><td>", html_escape(r.title), "</td><td>",
+            "<tr><td class=mono>", _gh_link(gh, String("/", "pull" if pr else "issues", "/", r.number), String(r.number)),
+            "</td><td>", html_escape(r.title), "</td><td>",
             day(r.created_at if pr else r.updated_at), "</td><td>",
             state if pr else (labels if labels.byte_length() > 0 else String("<span class=mute>&ndash;</span>")),
             "</td><td class=num>", r.comments, "</td></tr>",
@@ -179,7 +466,7 @@ def _issues_section(x: RepoIssues, gh: String, embedded: Bool) -> String:
         "<h2>Issues and pull requests</h2><p class=mute>",
         _n(Int64(x.open_issues)), " open and ", _n(Int64(x.closed_issues)), " closed issues; ",
         _n(Int64(x.open_prs)), " open, ", _n(Int64(x.merged_prs)), " merged and ",
-        _n(Int64(x.closed_prs)), " closed pull requests, from GitHub by <a href='", ORCA_UI,
+        _n(Int64(x.closed_prs)), " closed pull requests, from GitHub by <a href='", MORCA_UI,
         "/pipelines/mojo_issues' rel=noopener>mojo_issues</a>.</p>",
     )
     if len(x.issues) > 0:
@@ -221,7 +508,7 @@ def _similar_section(repo: String, c: Cache) -> String:
         "</tbody></table></div><p class=mute>By the cosine of the embeddings of each repo's name, ",
         "description and topics: <code>", html_escape(c.embed_model), "</code> at <code>",
         html_escape(_short_rev(c.embed_rev)), "</code>, from snapshot ", c.embed_snapshot,
-        " of mojo.repo_embeddings, which <a href='", ORCA_UI,
+        " of mojo.repo_embeddings, which <a href='", MORCA_UI,
         "/pipelines/mojo_embed' rel=noopener>mojo_embed</a> writes.</p>",
     )
     return h^
@@ -252,50 +539,78 @@ def _version_stat(l: Library) -> String:
     return _stat("Mojo version", _or_dash(String()), note)
 
 
+def _incidental_line(l: Library) -> String:
+    """For an incidental Mojo repo, the line that says so and why; else ""."""
+    if not is_incidental(l.found_by, l.mojo_lines, l.commits):
+        return String()
+    return String(
+        "<p class=cov><b>Counted as incidental Mojo.</b> ", html_escape(incidental_why(l.mojo_lines)),
+        " <a href='/repos?incidental=1'>The Repos table with them</a>.</p>",
+    )
+
+
+def _formerly(aliases: List[String]) -> String:
+    """" · formerly a/b, c/d": the names a renamed or transferred repo had,
+    or ""."""
+    if len(aliases) == 0:
+        return String()
+    var out = String(" &middot; formerly ")
+    for i in range(len(aliases)):
+        out.write(", " if i > 0 else "", html_escape(aliases[i]))
+    return out^
+
+
 def repo_page(req: Request, c: Cache) raises -> Response:
     try:
         var repo = String(req.param("owner"), "/", req.param("name"))
         var found = c.find(repo)
         if not found:
+            var moved = c.moved_to(repo)
+            if moved.byte_length() > 0:
+                return redirect(String("/repos/", moved), 301)
             return not_found(req.url)
         var l = found.value().copy()
         var data = c.data(repo)
         ref pts = data.pts
         ref ms = data.ms
         var today = _now_days()
-        var gh = String("https://github.com/", html_escape(repo))
+        var gone = gone_from_github(l.state)
+        var gh = String() if gone else String("https://github.com/", html_escape(repo))
         var h = String(
             "<div class=head><h1><span class=owner>", html_escape(req.param("owner")),
             " /</span> ", html_escape(req.param("name")), "</h1>",
             "<p class=desc>", html_escape(l.description), "</p>",
             _chips(l.topics, 100),
-            "<p class=meta><a href='", gh, "' rel=noopener>GitHub &#8599;</a> &middot; first seen in GH Archive ",
+            "<p class=meta>", _gh_link(gh, String(), String("GitHub") if gone else String("GitHub &#8599;")),
+            " &middot; first seen in GH Archive ",
             day(l.first_seen), " (", html_escape(l.found_by), ")",
             " &middot; ", _n(l.mojo_lines), " lines of Mojo in ", _n(l.mojo_files), " files at the last of ",
             l.commits, " commits (", day(l.first_commit), " to ", day(l.last_commit), ")",
             String(" &middot; <strong>archived</strong>") if l.archived else String(),
-            String(" &middot; now <a href='https://github.com/", html_escape(l.renamed_to), "' rel=noopener>",
-                html_escape(l.renamed_to), "</a>") if l.renamed_to.byte_length() > 0 else String(),
+            _formerly(l.aliases),
+            "<a class=editor-link hidden href='/editor/spotlight/", html_escape(repo), "'> &middot; Spotlight</a>",
             String(" &middot; GitHub says <strong>", html_escape(l.state), "</strong>")
                 if l.state.byte_length() > 0 and l.state != "ok" and l.state != "renamed" else String(),
-            "</p><div class=stats>",
+            "</p>", _incidental_line(l), "<div class=stats>",
             _stat("Stars", _n(l.stars), String("as of ", day_text(l.stats_as_of)) if l.stats_as_of > 0 else String("when found")),
             _stat("Forks", _n(l.forks), String("as of ", day_text(l.stats_as_of)) if l.stats_as_of > 0 else String("when found")),
             _deps_stat(l),
-            _stat("Used by", _n(Int64(len(l.used_by))), "census repos that depend on it"),
+            _used_by_stat(l),
             _stat("Open issues", _n(l.open_issues)) if l.stats_as_of > 0 else String(),
             _stat("Watchers", _n(l.watchers)) if l.stats_as_of > 0 else String(),
             _stat("Created", day(l.created_at), String(_age(l.created_at, today), " ago") if l.created_at else String()),
             _stat("Lines of Mojo", _n(l.mojo_lines), String(_n(l.mojo_files), " files")),
             _stat("Commits", _n(Int64(l.commits)), String(day(l.first_commit), " to ", day(l.last_commit)) if l.commits > 0 else String()),
+            _contributors_stat(data.contributors),
             _version_stat(l),
             _category_stat(c.category_of(repo)),
             _stat("Tooling", _or_dash(l.tooling)),
             _stat("Packaging", _or_dash(l.packaging)),
             _stat("License", _or_dash(l.license)),
             "</div></div>",
-            "<h2>Lines of Mojo</h2>", _chart(pts),
+            "<h2>Over time</h2>", over_time(repo, l, data, chart_view(req.query_param("chart"))),
             _deps_section(l),
+            badges_section(repo),
             _similar_section(repo, c),
             "<h2>Stars per month</h2>",
         )
@@ -304,6 +619,7 @@ def repo_page(req: Request, c: Cache) raises -> Response:
             h.write(_empty("No activity yet", "The activity pipeline hasn't counted this repository's GH Archive events yet."))
         else:
             h.write(_stars_chart(data.acts, loaded))
+        h.write(_contributors_section(data.contributors))
         h.write("<h2>Releases and tags</h2>")
         ref rels = data.rels
         if len(rels) == 0:
@@ -317,13 +633,12 @@ def repo_page(req: Request, c: Cache) raises -> Response:
                 ref x = rels[i]
                 var commit = String("<span class=mute>&ndash;</span>")
                 if x.commit.byte_length() > 0:
-                    commit = String(
-                        "<a class=mono href='", gh, "/commit/", html_escape(x.commit), "' rel=noopener>",
-                        html_escape(String(x.commit[byte=:10])), "</a>",
+                    commit = _gh_link(
+                        gh, String("/commit/", html_escape(x.commit)), html_escape(String(x.commit[byte=:10])), "mono"
                     )
                 h.write(
-                    "<tr><td>", day(x.at), "</td><td class='mono soft'><a href='", gh, "/releases/tag/",
-                    html_escape(x.tag), "' rel=noopener>", html_escape(x.tag), "</a>",
+                    "<tr><td>", day(x.at), "</td><td class='mono soft'>",
+                    _gh_link(gh, String("/releases/tag/", html_escape(x.tag)), html_escape(x.tag)),
                     " <span class=chip>pre-release</span>" if x.prerelease else "",
                     "</td><td class=soft>", _or_dash(x.name), "</td><td>",
                     "GitHub release" if x.source == "release" else "git tag",
@@ -348,15 +663,18 @@ def repo_page(req: Request, c: Cache) raises -> Response:
                 h.write(
                     "<tr><td>", day(m.at), "</td><td>", html_escape(m.kind), "</td><td class=mono>",
                     _or_dash(m.from_value), "</td><td class=mono>", _or_dash(m.to_value),
-                    "</td><td><a class=mono href='", gh, "/commit/", html_escape(m.sha), "' rel=noopener>",
-                    html_escape(String(m.sha[byte=:10])), "</a></td></tr>",
+                    "</td><td>", _gh_link(gh, String("/commit/", html_escape(m.sha)), html_escape(String(m.sha[byte=:10])), "mono"),
+                    "</td></tr>",
                 )
             h.write("</tbody></table></div>")
         h.write("<h2>Commits</h2>")
         if len(pts) == 0:
             h.write(_empty("No commits read yet", "The history pipeline hasn't reached this repository."))
         else:
-            var types = commit_types(pts, data.ms)
+            var typed = typed_commits(pts, data.ms)
+            var types = List[String]()
+            for ref t in typed:
+                types.append(t.main)
             var subjects = has_subjects(pts)
             if subjects:
                 h.write(_types_line(types))
@@ -371,15 +689,18 @@ def repo_page(req: Request, c: Cache) raises -> Response:
                 i -= 1
                 ref p = pts[i]
                 h.write(
-                    "<tr><td>", day(p.at), "</td><td><a class=mono href='", gh, "/commit/",
-                    html_escape(p.sha), "' rel=noopener>", html_escape(String(p.sha[byte=:10])),
-                    "</a></td>",
+                    "<tr><td>", day(p.at), "</td><td>",
+                    _gh_link(gh, String("/commit/", html_escape(p.sha)), html_escape(String(p.sha[byte=:10])), "mono"),
+                    "</td>",
                 )
                 if subjects:
                     h.write(
-                        "<td>", commit_type_title(types[i]), "</td><td>",
-                        html_escape(p.subject), "</td>",
+                        "<td", " title='From its files: the nearest hand-labelled commits&#39; type'"
+                        if typed[i].by == "files" else "", ">", commit_type_title(types[i]),
                     )
+                    for ref s in typed[i].secondary:
+                        h.write(" <span class=mute>+", commit_type_title(s).lower(), "</span>")
+                    h.write("</td><td>", html_escape(p.subject), "</td>")
                 h.write(
                     "<td class=num>", _n(p.lines), "</td><td>", _or_dash(p.tooling),
                     "</td><td class=mono>", _or_dash(p.version), "</td></tr>",
@@ -390,9 +711,23 @@ def repo_page(req: Request, c: Cache) raises -> Response:
                     "<p class=mute>The latest ", COMMITS_SHOWN, " of ", len(pts),
                     " commits; all of them are in <a href='/api/repos/", html_escape(repo), "'>the JSON</a>.</p>",
                 )
-        return _page(repo, h^, "repos")
+        return _page(repo, h^, "repos", description=repo_line(l), alternate=String("/api/repos/", repo))
     except e:
         return internal_error(String(e))
+
+
+def repo_line(l: Library) -> String:
+    """A repo page's meta description: what GitHub says it is, then its size
+    and Mojo version."""
+    var out = String(l.repo, ": ")
+    var d = String(l.description.strip())
+    if d.byte_length() > 0:
+        out.write(d, "" if d.endswith(".") else ".", " ")
+    out.write(_n(l.mojo_lines), " lines of Mojo in ", _n(l.mojo_files), " files")
+    if usable(l.mojo_version):
+        out.write(", Mojo ", l.mojo_version)
+    out.write(", in the Mojo ecosystem census.")
+    return out^
 
 
 def _types_line(types: List[String]) -> String:
@@ -407,7 +742,9 @@ def _types_line(types: List[String]) -> String:
         return String()
     var out = String(
         "<p class=sub><span title='From each commit&#39;s subject, by rules: a conventional",
-        " prefix (fix:, feat:), a Mojo version change, else its first word. Approximate.'>",
+        " prefix (fix:, feat:), a Mojo version change, else its first word; when those say",
+        " nothing, from the kinds of files it changed, like the nearest hand-labelled commits.",
+        " A +test or +docs after a type: that part of the commit too. Approximate.'>",
         "Commit types</span>: ",
     )
     var first = True
@@ -421,3 +758,51 @@ def _types_line(types: List[String]) -> String:
         out.write(commit_type_title(k), " ", (c * 100 + n // 2) // n, "%")
     out += "</p>"
     return out^
+
+
+def _contributors_stat(x: RepoContributors) -> String:
+    """The Contributors tile: distinct commit authors and co-authors, and
+    the new ones in the latest month with a commit."""
+    if x.total == 0:
+        return _stat("Contributors", _or_dash(String()), "not read yet")
+    var last = x.months[len(x.months) - 1].copy()
+    return _stat(
+        "Contributors", _n(Int64(x.total)),
+        String(last.new, " new in ", last.month) if last.new > 0 else String("commit authors, bots left out"),
+    )
+
+
+def _month_index(month: String) raises -> Int:
+    """Months since 1970-01 of a `YYYY-MM`."""
+    return (Int(month[byte=0:4]) - 1970) * 12 + Int(month[byte=5:7]) - 1
+
+
+def _contributors_section(x: RepoContributors) raises -> String:
+    """People with a commit per month, and the new ones, over the months from
+    its first commit to its last; nothing before its contributors are read."""
+    if len(x.months) == 0:
+        return String()
+    var first = _month_index(x.months[0].month)
+    var last = _month_index(x.months[len(x.months) - 1].month)
+    var months = List[String]()
+    for m in range(first, last + 1):
+        months.append(month_label(m))
+    var counts = Dict[String, Int]()
+    var top = 1
+    for ref m in x.months:
+        counts[String("contributors|", m.month)] = m.active
+        counts[String("new|", m.month)] = m.new
+        top = max(top, m.active)
+    var names: List[String] = ["contributors", "new"]
+    return String(
+        "<h2>Contributors per month</h2>",
+        _line_chart(
+            months, names, counts, top,
+            String("Line chart: contributors and new contributors per month"),
+            String("People with a commit each month, and the ones with their first, ", months[0], " to ", months[len(months) - 1]),
+            String(
+                _n(Int64(x.total)), " people authored or co-authored its commits (every commit reachable from",
+                " HEAD, Co-authored-by trailers included, bots left out), counted by email.",
+            ),
+        ),
+    )

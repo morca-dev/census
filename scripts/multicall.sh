@@ -1,19 +1,19 @@
 #!/bin/sh
 # Several programs in one binary, which runs the program its name says,
 # `basename "$0"`, as that program's own binary would. The library code they
-# share (orca, iceberg, parquet...) is compiled once, not once per program,
+# share (morca, iceberg, parquet...) is compiled once, not once per program,
 # and is in the image once.
 #
 #   scripts/multicall.sh BINARY BIN_DIR PIPELINES_DIR PROGRAM.mojo... \
 #       [-- mojo build flags...]
 #
 # writes BIN_DIR/BINARY and, for each program, a symbolic link to it:
-# BIN_DIR/orca for bin/scheduler.mojo (the two lines calling orca.command),
+# BIN_DIR/morca for bin/scheduler.mojo (the two lines calling morca.command),
 # BIN_DIR/<name> for any other bin/<name>.mojo and PIPELINES_DIR/<name> for
 # pipelines/<name>.mojo. PIPELINES_DIR is BIN_DIR or a directory beside it
-# (the image's /opt/orca/bin and /opt/orca/pipelines). Each program keeps
+# (the image's /opt/morca/bin and /opt/morca/pipelines). Each program keeps
 # its argv, `argv()[0]` included, so its subcommands, exit codes and what
-# orca reads of it (describe, locate, orca_maintain beside orca, the
+# morca reads of it (describe, locate, morca_maintain beside morca, the
 # DISTA_ROLE re-exec) are those of its own binary. Run under its own name,
 # or copied under another, BINARY runs none of them and says so: link it.
 #
@@ -32,13 +32,18 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do
     shift
 done
 [ $# -gt 0 ] && shift
-gen=$(mktemp -d "${TMPDIR:-/tmp}/multicall.XXXXXX")
+# At a fixed path in the project, not a fresh temporary directory: the path
+# is part of what Mojo's compile cache keys on, so a new one each build
+# would never hit (#153).
+gen=$PWD/build/multicall-gen/$binary
+rm -rf "$gen"
+mkdir -p "$gen"
 trap 'rm -rf "$gen"' EXIT
 # A module name no program has.
 main=$gen/multicall_main.mojo
 name_of() {
     n=$(basename "$1" .mojo)
-    [ "$1" = bin/scheduler.mojo ] && n=orca
+    [ "$1" = bin/scheduler.mojo ] && n=morca
     echo "$n"
 }
 {
@@ -55,7 +60,7 @@ name_of() {
     echo
     echo 'def main() raises:'
     echo '    var me = String(argv()[0])'
-    echo '    var slash = me.rfind("/")'
+    echo '    var slash = me.rfind("/").or_else(-1)'
     echo '    var name = String(me[byte = slash + 1 :]) if slash >= 0 else me'
     names=""
     kw=if

@@ -1,7 +1,7 @@
 """Fetches every Mojo repository's issues and pull requests into mojo.issues.
 
 Daily partitions from 2026-11-11, each filled at 08:00 UTC for that day
-(`fills=Current`), two hours after mojo_stats so the two don't share an
+(`fire=Current`), two hours after mojo_stats so the two don't share an
 hour of GitHub's rate limit. For each repository in `mojo.repos` the step
 asks GitHub for what changed since the newest `updated_at` it has for it
 (`GET /repos/{owner}/{repo}/issues?state=all&since=…`, which lists pull
@@ -20,8 +20,8 @@ out for at most MOJO_ISSUES_MAX_WAIT seconds (3900) in all.
 
 from std.os import getenv, setenv
 
-from orca import Cron, Ctx, Current, Daily, Day, Mapped, Pipeline, Step, orca_main
-from orca.tables import ensure_table, scan, table
+from morca import Cron, Ctx, Current, Daily, Day, Mapped, Pipeline, Step, morca_main
+from morca.tables import ensure_table, scan, table
 
 from cols import str_at
 from issues import IssueRow, issue_rows, issues_batch, issues_of, merge_issues
@@ -122,7 +122,7 @@ comptime Fetch = Step[
     retries=1,
     reads=[REPOS, ISSUES],
     # replaces=: a rerun rewrites the table (replace.replace_files) rather
-    # than adding rows again, so `orca backfill --rerun` needs no
+    # than adding rows again, so `morca backfill --rerun` needs no
     # --allow-append.
     replaces=[ISSUES],
 ]
@@ -133,12 +133,12 @@ comptime MojoIssues = Pipeline[
     Fetch,
     partitions=Daily["2026-11-11"],
     schedule=Cron["0 8 * * *"],
-    fills=Current,
+    fire=Current,
     catchup=False,
 ]
 
 
 def main() raises:
-    if not getenv("ORCA_WAREHOUSE"):
-        _ = setenv("ORCA_WAREHOUSE", "build/warehouse")
-    orca_main[MojoIssues]()
+    if not getenv("MORCA_WAREHOUSE"):
+        _ = setenv("MORCA_WAREHOUSE", "build/warehouse")
+    morca_main[MojoIssues]()

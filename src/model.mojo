@@ -1,17 +1,22 @@
 """What the console shows, read from the lake: one `Library` per repository
 of mojo.repos (a repository in it twice is one), with what mojo.commits and mojo.migrations say about it, and its
 latest row of mojo.repo_stats, and its dependencies (mojo.repo_deps,
-resolved to the census's repositories here); and per repository its
+resolved to the census's repositories here, a fork named as a dependency
+to its source by mojo.dep_forks, a conda-forge package's name by
+mojo.dep_names not matched to a repository of that name); and per
+repository its
 activity by month (mojo.activity), releases (mojo.releases) and tags
 (mojo.tags)."""
 
-from iceberg.catalog.filesystem import Table
+from morca.tables import Table
 
 from cols import bool_at, col, has_col, i32_at, i64_at, is_valid, str_at, strs_at
-from deps import RepoDep, resolve
+from deps import ForkOf, RepoDep, resolve
 from historyrows import repo_dep_rows
 from days import day_text
 from jscan import micros_to_iso
+from names import Names, NameRow, name_columns, name_rows, names_from
+from measures import Published, archive_published
 from lake import (
     ACTIVITY,
     ACTIVITY_REPOS,
@@ -82,11 +87,24 @@ struct Library(Copyable, Movable):
     """The census repositories among them (`deps.resolve`): the Mojo
     libraries it depends on."""
     var used_by: List[String]
-    """The census repositories that depend on it."""
+    """The census repositories that depend on it, directly or through a
+    fork of it."""
+    var used_by_forks: List[String]
+    """Of `used_by`, the ones that depend on it only through a fork."""
+    var second_degree: List[String]
+    """The census repositories that depend on it through one of `used_by`
+    and not directly, each once."""
     var packaging: String
     """How it packages itself for conda at its last commit (`rattler`,
     `conda-build`, `none`); empty when its history was read before
     packaging was."""
+    var key: String
+    """The name mojo.repos and the tables mojo_history and the other
+    pipelines write key it by: the name it was found under, which `repo`
+    (its current name) differs from after a rename or a transfer."""
+    var aliases: List[String]
+    """The other names it had (`names.Names`), which search matches and
+    whose pages redirect to `repo`'s."""
 
 
 @fieldwise_init
@@ -110,6 +128,8 @@ struct Point(Copyable, Movable):
     var version: String
     var subject: String
     """Empty for a commit read before subjects were (#102)."""
+    var changes: String
+    """`filemix.FileMix.encode` of its files; empty before #121."""
 
 
 @fieldwise_init
@@ -139,15 +159,42 @@ def day(micros: Int64) -> String:
     return String(iso[byte=:10])
 
 
+def repo_names(repos: Table) raises -> Names:
+    """The current and old names of mojo.repos' repositories (`names.mojo`),
+    from mojo.repo_stats and the ids mojo.repos' rows have."""
+    var keys = List[String]()
+    var rows = List[NameRow]()
+    var with_id = _has_field(repos, "repo_id")
+    var cols: List[String] = ["repo"]
+    if with_id:
+        cols.append("repo_id")
+    for b in repos.scan().select(cols^).to_batches():
+        for r in range(b.num_rows):
+            var key = str_at(b.column(0), r)
+            keys.append(key)
+            if with_id and i64_at(b.column(1), r) > 0:
+                rows.append(NameRow(key, -1, "id", "", i64_at(b.column(1), r)))
+    var stats = try_load("mojo", "repo_stats")
+    if stats:
+        for b in stats.value().scan().select(name_columns(stats.value())).to_batches():
+            rows.extend(name_rows(b))
+    return names_from(keys, rows)
+
+
 def libraries(mut ob: Builder) raises -> List[Library]:
-    """Every library, biggest (lines of Mojo now) first. Each commit row is
+    """Every library, biggest (lines of Mojo now) first, each under its
+    current name (`repo_names`): a repository found under a name it has
+    since changed is shown as it is called now, and two rows of mojo.repos
+    that are one repository are one library. Each commit row is
     also given to `ob` (the Overview's numbers), so the commits are scanned
     once for both."""
     var out = List[Library]()
     var repos_table = try_load("mojo", "repos")
     if not repos_table:
         return out^
+    var names = repo_names(repos_table.value())
     var index = Dict[String, Int]()
+    var keys_seen = Dict[String, Bool]()
     var ids = List[Int]()
     for b in repos_table.value().scan().to_batches():
         var c_repo = col(b, "repo")
@@ -162,11 +209,18 @@ def libraries(mut ob: Builder) raises -> List[Library]:
         var c_topics = col(b, "topics") if has_col(b, "topics") else -1
         for r in range(b.num_rows):
             ob.repo_rows += 1
-            var repo = str_at(b.column(c_repo), r)
+            var key = str_at(b.column(c_repo), r)
+            var repo = names.canon(key)
             var first_seen = i64_at(b.column(c_first), r)
             var at = index.get(repo, -1)
-            # One library per name: a repo in mojo.repos twice keeps its
-            # earliest row (by first_seen; the first one read on a tie).
+            # The data checks' repos_unique counts rows twice under one name:
+            # a row under another name of the same repo isn't one.
+            if at >= 0 and key not in keys_seen:
+                ob.repo_rows -= 1
+            keys_seen[key] = True
+            # One library per repository: a repo in mojo.repos twice (under
+            # one name, or an old and a new one) keeps its earliest row (by
+            # first_seen; the first one read on a tie), and that row's key.
             if at >= 0 and first_seen >= out[at].first_seen:
                 continue
             var lib = Library(
@@ -183,7 +237,8 @@ def libraries(mut ob: Builder) raises -> List[Library]:
                 strs_at(b, c_topics, r) if c_topics >= 0 else List[String](),
                 0, 0, 0, False, String(), String(),
                 String(), String(), String(),
-                -1, List[String](), List[String](), List[String](), String(),
+                -1, List[String](), List[String](), List[String](), List[String](), List[String](), String(),
+                key, names.aliases_of(repo),
             )
             if at >= 0:
                 out[at] = lib^
@@ -191,7 +246,11 @@ def libraries(mut ob: Builder) raises -> List[Library]:
             index[repo] = len(out)
             ids.append(ob.add_repo(repo))
             out.append(lib^)
-    _latest_stats(out, index)
+    # The rows the pipelines wrote are keyed by the kept row's name.
+    var by_key = Dict[String, Int]()
+    for i in range(len(out)):
+        by_key[out[i].key] = i
+    _latest_stats(out, index, names)
     var commits_table = try_load("mojo", "commits")
     if commits_table:
         var last_seq = Dict[String, Int64]()
@@ -213,13 +272,13 @@ def libraries(mut ob: Builder) raises -> List[Library]:
             var c_pack = col(b, "packaging") if with_pack else -1
             for r in range(b.num_rows):
                 var repo = str_at(b.column(c_repo), r)
-                if repo not in index:
+                if repo not in by_key:
                     continue
-                ref lib = out[index[repo]]
+                ref lib = out[by_key[repo]]
                 var at = i64_at(b.column(c_at), r)
                 var seq = i64_at(b.column(c_seq), r)
                 ob.add_commit(
-                    ids[index[repo]], at, seq, i64_at(b.column(c_lines), r),
+                    ids[by_key[repo]], at, seq, i64_at(b.column(c_lines), r),
                     tool_code(str_at(b.column(c_tool), r)), str_at(b.column(c_ver), r),
                 )
                 lib.commits += 1
@@ -239,8 +298,8 @@ def libraries(mut ob: Builder) raises -> List[Library]:
     var heads = repo_versions()
     for i in range(len(out)):
         ref lib = out[i]
-        if lib.repo in heads:
-            ref rv = heads[lib.repo]
+        if lib.key in heads:
+            ref rv = heads[lib.key]
             if not usable(lib.mojo_version) and usable(rv.version):
                 lib.mojo_version = rv.version
                 lib.version_source = rv.source
@@ -248,7 +307,7 @@ def libraries(mut ob: Builder) raises -> List[Library]:
             lib.version_estimate = rv.estimate
             lib.declared_deps = rv.declared_deps
         ob.set_version(ids[i], lib.mojo_version, lib.version_estimate)
-    _dependencies(out)
+    _dependencies(out, names)
     # Biggest first.
     for i in range(1, len(out)):
         var j = i
@@ -291,7 +350,7 @@ def repo_versions() raises -> Dict[String, RepoVersion]:
     return out^
 
 
-def _dependencies(mut libs: List[Library]) raises:
+def _dependencies(mut libs: List[Library], names: Names) raises:
     """Each library's dependencies from mojo.repo_deps, and which of them,
     and of the libraries that depend on it, are census repositories
     (`deps.resolve`). Worked out at every build rather than stored, so a
@@ -303,10 +362,14 @@ def _dependencies(mut libs: List[Library]) raises:
     var rows = List[RepoDep]()
     for b in t.value().scan().to_batches():
         rows.extend(repo_dep_rows(b))
-    var names = List[String]()
+    var repos = List[String]()
+    var stars = Dict[String, Int64]()
     for ref l in libs:
-        names.append(l.repo)
-    var g = resolve(names, rows)
+        repos.append(l.repo)
+        stars[l.repo] = l.stars
+    var g = resolve(
+        repos, rows, dep_forks(), names.current, conda_forge=conda_forge_names(), stars=stars
+    )
     for ref l in libs:
         if l.repo in g.declared:
             l.declared = g.declared[l.repo].copy()
@@ -314,14 +377,81 @@ def _dependencies(mut libs: List[Library]) raises:
             l.depends_on = g.depends_on[l.repo].copy()
         if l.repo in g.used_by:
             l.used_by = g.used_by[l.repo].copy()
+        if l.repo in g.via_forks:
+            l.used_by_forks = g.via_forks[l.repo].copy()
+        if l.repo in g.second:
+            l.second_degree = g.second[l.repo].copy()
 
 
-def _latest_stats(mut libs: List[Library], index: Dict[String, Int]) raises:
+def dep_forks() raises -> Dict[String, ForkOf]:
+    """The forks among the repositories named as dependencies, by lowercased
+    `owner/name`, from mojo.dep_forks (the newest row of each); empty if the
+    table doesn't exist."""
+    var out = Dict[String, ForkOf]()
+    var at = Dict[String, Int64]()
+    var t = try_load("mojo", "dep_forks")
+    if not t:
+        return out^
+    for b in t.value().scan().to_batches():
+        var c_repo = col(b, "repo")
+        var c_at = col(b, "fetched_at")
+        var c_fork = col(b, "fork")
+        var c_parent = col(b, "parent")
+        var c_source = col(b, "source")
+        for r in range(b.num_rows):
+            var repo = str_at(b.column(c_repo), r).lower()
+            var fetched = i64_at(b.column(c_at), r)
+            if repo in at and at[repo] >= fetched:
+                continue
+            at[repo] = fetched
+            if is_valid(b.column(c_fork), r) and bool_at(b.column(c_fork), r):
+                out[repo] = ForkOf(str_at(b.column(c_parent), r), str_at(b.column(c_source), r))
+            elif repo in out:
+                _ = out.pop(repo)
+    return out^
+
+
+def conda_forge_names() raises -> Dict[String, Bool]:
+    """The names of conda dependencies that are conda-forge packages
+    (`deps.norm_name`), from mojo.dep_names (the newest answered row of
+    each); empty if the table doesn't exist. A name without an answer isn't
+    in it, so it resolves by name as before the table was."""
+    var out = Dict[String, Bool]()
+    var at = Dict[String, Int64]()
+    var t = try_load("mojo", "dep_names")
+    if not t:
+        return out^
+    for b in t.value().scan().to_batches():
+        var c_name = col(b, "name")
+        var c_at = col(b, "fetched_at")
+        var c_state = col(b, "state")
+        var c_forge = col(b, "conda_forge")
+        for r in range(b.num_rows):
+            if str_at(b.column(c_state), r) != "ok" or not is_valid(b.column(c_forge), r):
+                continue
+            var name = str_at(b.column(c_name), r)
+            var fetched = i64_at(b.column(c_at), r)
+            if name in at and at[name] >= fetched:
+                continue
+            at[name] = fetched
+            if bool_at(b.column(c_forge), r):
+                out[name] = True
+            elif name in out:
+                _ = out.pop(name)
+    return out^
+
+
+def _latest_stats(mut libs: List[Library], index: Dict[String, Int], names: Names) raises:
     """Each library's stars, forks and topics from its latest row of
-    mojo.repo_stats, when it has one with numbers."""
+    mojo.repo_stats (under any of its names), when it has one with
+    numbers."""
     var stats_table = try_load("mojo", "repo_stats")
     if not stats_table:
         return
+    # The day of the row each library's `state` came from: the newest row
+    # sets it, even one without numbers (gone, blocked), which leaves
+    # `stats_as_of` where it was.
+    var state_as_of = Dict[Int, Int64]()
     for b in stats_table.value().scan().to_batches():
         var c_repo = col(b, "repo")
         var c_as_of = col(b, "as_of")
@@ -336,17 +466,20 @@ def _latest_stats(mut libs: List[Library], index: Dict[String, Int]) raises:
         var c_lic = col(b, "license")
         var c_new = col(b, "renamed_to")
         for r in range(b.num_rows):
-            var repo = str_at(b.column(c_repo), r)
+            var repo = names.canon(str_at(b.column(c_repo), r))
             if repo not in index:
                 continue
-            ref l = libs[index[repo]]
-            var as_of = i32_at(b.column(c_as_of), r)
-            if as_of < l.stats_as_of:
-                continue
-            l.state = str_at(b.column(c_state), r)
-            l.renamed_to = str_at(b.column(c_new), r)
+            var at = index[repo]
+            ref l = libs[at]
+            var as_of = Int64(i32_at(b.column(c_as_of), r))
+            if as_of >= state_as_of.get(at, Int64(-1)):
+                state_as_of[at] = as_of
+                l.state = str_at(b.column(c_state), r)
+                l.renamed_to = str_at(b.column(c_new), r)
             if not is_valid(b.column(c_stars), r):
                 continue  # gone, blocked: keep the numbers from before
+            if as_of < l.stats_as_of:
+                continue
             l.stats_as_of = as_of
             l.stars = i64_at(b.column(c_stars), r)
             l.forks = i64_at(b.column(c_forks), r)
@@ -360,6 +493,13 @@ def _latest_stats(mut libs: List[Library], index: Dict[String, Int]) raises:
             var lic = str_at(b.column(c_lic), r)
             if lic.byte_length() > 0:
                 l.license = lic
+
+
+def gone_from_github(state: String) -> Bool:
+    """Whether mojo.repo_stats' latest `state` for a repository says GitHub
+    no longer serves it (`gone`: 404 or 410; `blocked`: 451), so links into
+    it on GitHub lead nowhere."""
+    return state == "gone" or state == "blocked"
 
 
 @fieldwise_init
@@ -438,12 +578,63 @@ def activity_all(repo: String = "") raises -> Dict[String, List[MonthActivity]]:
             a.pushes += i64_at(b.column(c_push), r)
             a.days_active += 1
     for e in out.items():
-        ref list = out[e.key]
+        # The key by value: one borrowed from the dict can't index it for a
+        # mutation.
+        var key = e.key.copy()
+        ref list = out[key]
         for i in range(1, len(list)):
             var j = i
             while j > 0 and list[j - 1].month > list[j].month:
                 list.swap_elements(j - 1, j)
                 j -= 1
+    return out^
+
+
+def merge_months(a: List[MonthActivity], b: List[MonthActivity]) -> List[MonthActivity]:
+    """Two lists of a repo's activity by month (oldest first), as one: the
+    months of both, a month in both summed. A renamed repo's events are
+    under each name it had (#181)."""
+    var out = List[MonthActivity]()
+    var i = 0
+    var j = 0
+    while i < len(a) or j < len(b):
+        if j >= len(b) or (i < len(a) and a[i].month < b[j].month):
+            out.append(a[i].copy())
+            i += 1
+        elif i >= len(a) or b[j].month < a[i].month:
+            out.append(b[j].copy())
+            j += 1
+        else:
+            var m = a[i].copy()
+            m.stars += b[j].stars
+            m.forks += b[j].forks
+            m.releases += b[j].releases
+            m.issues_opened += b[j].issues_opened
+            m.prs_opened += b[j].prs_opened
+            m.pushes += b[j].pushes
+            m.days_active += b[j].days_active
+            out.append(m^)
+            i += 1
+            j += 1
+    return out^
+
+
+def merge_releases(a: List[Release], b: List[Release]) -> List[Release]:
+    """Two lists of a repo's releases and tags (newest first), as one,
+    newest first; a tag in both is kept once, from `a`."""
+    var out = a.copy()
+    var seen = Dict[String, Bool]()
+    for ref r in a:
+        seen[r.tag] = True
+    for ref r in b:
+        if r.tag not in seen:
+            seen[r.tag] = True
+            out.append(r.copy())
+    for i in range(1, len(out)):
+        var j = i
+        while j > 0 and out[j - 1].at < out[j].at:
+            out.swap_elements(j - 1, j)
+            j -= 1
     return out^
 
 
@@ -534,7 +725,10 @@ def releases_all(repo: String = "") raises -> Dict[String, List[Release]]:
                     commit, ver,
                 ))
     for e in out.items():
-        ref list = out[e.key]
+        # The key by value: one borrowed from the dict can't index it for a
+        # mutation.
+        var key = e.key.copy()
+        ref list = out[key]
         for i in range(1, len(list)):
             var j = i
             while j > 0 and list[j - 1].at < list[j].at:
@@ -561,12 +755,15 @@ def histories(repo: String = "") raises -> Dict[String, List[Point]]:
     var t = load("mojo", "commits")
     # `subject` (field 11) came later: a table from before has no such column.
     var with_subject = t.metadata.schema().has_field(11)
+    var with_changes = t.metadata.schema().has_field(12)
     var scan = t.scan()
     if repo.byte_length() > 0:
         scan = scan.filter(_repo_filter(repo))
     var names: List[String] = ["repo", "committed_at", "seq", "mojo_lines", "sha", "tooling", "mojo_version"]
     if with_subject:
         names.append("subject")
+    if with_changes:
+        names.append("changes")
     for b in scan.select(names^).to_batches():
         var c_repo = col(b, "repo")
         var c_at = col(b, "committed_at")
@@ -576,6 +773,7 @@ def histories(repo: String = "") raises -> Dict[String, List[Point]]:
         var c_tool = col(b, "tooling")
         var c_ver = col(b, "mojo_version")
         var c_subj = col(b, "subject") if with_subject else -1
+        var c_chg = col(b, "changes") if with_changes else -1
         for r in range(b.num_rows):
             var name = str_at(b.column(c_repo), r)
             if name not in out:
@@ -590,12 +788,16 @@ def histories(repo: String = "") raises -> Dict[String, List[Point]]:
                     str_at(b.column(c_tool), r),
                     str_at(b.column(c_ver), r),
                     str_at(b.column(c_subj), r) if c_subj >= 0 else String(),
+                    str_at(b.column(c_chg), r) if c_chg >= 0 else String(),
                 )
             )
     # By seq (the scan's order is the files').
     for e in out.items():
-        ref list = out[e.key]
-        ref sq = seqs[e.key]
+        # The key by value: one borrowed from the dict can't index it for a
+        # mutation.
+        var key = e.key.copy()
+        ref list = out[key]
+        ref sq = seqs[key]
         for i in range(1, len(list)):
             var j = i
             while j > 0 and sq[j - 1] > sq[j]:
@@ -698,8 +900,8 @@ struct Sources(Copyable, Movable):
 
     var ids: List[Int64]
     """The current snapshot id of each table `read_sources` looks at (repos,
-    commits, repo_stats, activity, ..., repo_embeddings), -1 for a table that doesn't exist or is
-    empty."""
+    commits, repo_stats, activity, ..., repo_embeddings, then
+    digest.issues), -1 for a table that doesn't exist or is empty."""
     var as_of_ms: Int64
     """The newest snapshot time of those tables."""
     var days: Int
@@ -717,6 +919,8 @@ struct Sources(Copyable, Movable):
     var stored: List[Stored]
     """What each table of the lake holds (`read_stored`), in `lake_tables`'
     order; a table that doesn't exist or has no snapshot is left out."""
+    var published: Published
+    """When `last_day` reached the site (`measures.archive_published`)."""
 
     def __init__(out self):
         self.ids = List[Int64]()
@@ -727,6 +931,7 @@ struct Sources(Copyable, Movable):
         self.stored = List[Stored]()
         self.first_day = String()
         self.last_day = String()
+        self.published = Published.none()
 
     def same_as(self, other: Sources) -> Bool:
         if len(self.ids) != len(other.ids):
@@ -743,7 +948,7 @@ def read_sources() raises -> Sources:
     var out = Sources()
     var names: List[String] = [
         "repos", "commits", "repo_stats", "activity", "migrations", "releases", "tags",
-        "repo_embeddings", "issues",
+        "repo_embeddings", "issues", "contributors", "dep_forks", "measures", "dep_names",
     ]
     for name in names:
         var t = try_load("mojo", name)
@@ -752,17 +957,28 @@ def read_sources() raises -> Sources:
             continue
         out.ids.append(t.value().metadata.current_snapshot_id)
         out.as_of_ms = max(out.as_of_ms, t.value().metadata.current_snapshot().timestamp_ms)
+    # This Week in Mojo's issues: a new one rebuilds, but isn't the census's
+    # data, so it leaves `as_of_ms` alone.
+    var issues = try_load("digest", "issues")
+    if issues and issues.value().metadata.has_current_snapshot:
+        out.ids.append(issues.value().metadata.current_snapshot_id)
+    else:
+        out.ids.append(-1)
     return out^
 
 
 def read_days(mut src: Sources, until: String = String()) raises:
     """Count the GH Archive days loaded into `src`: the days the snapshots
-    of gharchive.events and gharchive.repo_hour name (`count_days`); and
+    of gharchive.events and gharchive.repo_hour name (`count_days`), and
+    when the newest of them reached the site (`archive_published`); and
     read what every table holds (`read_stored`), those two loaded once."""
     var events = try_load("gharchive", "events")
     var repo_hour = try_load("gharchive", "repo_hour")
     count_days(src, events, repo_hour, until)
-    read_stored(src, events^, repo_hour^)
+    src.published = archive_published(
+        src.last_day, repo_hour.copy() if repo_hour else events.copy(), try_load("mojo", "activity")
+    )
+    read_stored(src, events, repo_hour)
 
 
 def count_days(
@@ -855,7 +1071,7 @@ def read_stored(
         elif name == REPO_HOUR and repo_hour:
             t = repo_hour.copy()
         else:
-            var dot = name.find(".")
+            var dot = name.find(".").or_else(-1)
             t = try_load(String(name[byte=:dot]), String(name[byte = dot + 1 :]))
         if t:
             var st = stored_of(name, t.value())

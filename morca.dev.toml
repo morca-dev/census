@@ -1,0 +1,154 @@
+# The dev stack's morca.toml (morca-dev/morca docs/hetzner.md, "A dev
+# stack"). The image has it at /opt/morca/morca.dev.toml beside morca.toml; the
+# dev stack's EXTRA_ENV_FILE sets MORCA_CONFIG=/opt/morca/morca.dev.toml, so
+# `morca register` (no arguments) in its scheduler reads this file instead.
+#
+# The same pipelines as morca.toml, with the same settings, except:
+#
+# - No fills: `fills` is absent, so every pipeline has morca's default,
+#   "since_registration". Its schedule runs from the day it's registered on,
+#   and nothing redoes the backfill from 2023. morca has no "fill only the
+#   last N days" setting; to give a new dev stack some history, backfill a
+#   recent range by hand once, e.g.
+#       docker exec scheduler morca backfill gharchive 2026-10-09..2026-11-07
+#   (one partition a run, max_runs at a time).
+# - No `placement = "worker:..."`: every pipeline runs on the dev server
+#   itself, as in magmalake/mojo-census#86. A dev stack has no worker pool.
+#
+# - ballast (#97), only here: runs with known peaks, to check the learned
+#   requests (morca #269) against.
+#
+# Keep the two files' [pipelines.*] tables the same apart from ballast: CI
+# checks that they name the same pipelines, and that this one has no fills or
+# placement.
+
+[defaults]
+max_runs = 1
+
+[pipelines.gharchive]
+# Learned from the last runs' peaks (morca #269), at most 6 GB: two fill runs
+# fit the CAX21's ~6.5 GB to grant. No cpus: two learned 2-CPU requests
+# against 3 grantable cores would hold the second fill run.
+memory_gb = "auto..6"
+# As morca.toml, without fills = "all", fill_order and fill_max_runs.
+env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "off" }
+
+[pipelines.gharchive_index]
+env = { DISTA_WORKER_SLOTS = "1" }
+
+[pipelines.mojo_repos]
+# Learned (morca #269), so every pipeline on the host is counted.
+memory_gb = "auto"
+# Without the dev stack's GITHUB_TOKEN_FILE its runs fail on the secret.
+secrets = { GITHUB_TOKEN = "orca/github-token" }
+# As in morca.toml, a month a run after the other pipelines; without fill_*
+# (CI keeps them out of this file) the search fill runs one at a time, all day.
+keys_per_run = 31
+priority = -10
+
+[pipelines.mojo_history]
+# Fixed at 2 GB: beta's host grants at most 2.2 GB, and a learned request
+# above that is never met (2.5 GB after the 1.7.0 backfill; morca #462).
+memory_gb = "2"
+# On the server, not the bgent pool (morca.toml's placement), two dista
+# workers each like gharchive.
+env = { DISTA_WORKER_SLOTS = "2" }
+# Takes turns with the other writers of its tables (see mojo_refresh below).
+concurrency = { key = "mojo_repo_rows", limit = 1 }
+
+[pipelines.mojo_retool]
+# Run by hand after a release that changes what the history reader records
+# (upgrade.toml's `morca backfill --rerun mojo_retool @all`): it reads every
+# repository's history again, as mojo_history does, so the same limits.
+memory_gb = "auto..4"
+env = { DISTA_WORKER_SLOTS = "2" }
+# Takes turns with the other writers of its tables (see mojo_refresh below).
+concurrency = { key = "mojo_repo_rows", limit = 1 }
+
+[pipelines.mojo_versions]
+# Learned (morca #269), at most 4 GB.
+memory_gb = "auto..4"
+env = { DISTA_WORKER_SLOTS = "2" }
+# Takes turns with the other writers of its tables (see mojo_refresh below).
+concurrency = { key = "mojo_repo_rows", limit = 1 }
+
+[pipelines.mojo_activity]
+# Learned (morca #269), at most 4 GB.
+memory_gb = "auto..4"
+env = { DISTA_WORKER_SLOTS = "2" }
+
+[pipelines.mojo_stats]
+# Learned (morca #269).
+memory_gb = "auto"
+secrets = { GITHUB_TOKEN = "orca/github-token" }
+
+[pipelines.mojo_embed]
+memory_gb = "auto..2"
+env = { MOJO_EMBED_MODEL = "/tmp/mojo-census/models/bge-small-en-v1.5" }
+
+[pipelines.mojo_issues]
+memory_gb = "auto"
+secrets = { GITHUB_TOKEN = "orca/github-token" }
+
+# The Live page's poller: one run an hour that polls every 3 minutes, over
+# GitHub's GraphQL API (its own rate limit: about 13 points a poll).
+[pipelines.mojo_live]
+memory_gb = "auto"
+secrets = { GITHUB_TOKEN = "orca/github-token" }
+# One mojo_live run at a time across the cluster, also across a deploy's
+# handover (morca#503; needs HANDOVER_WAIT_SECONDS in hetzner.env).
+concurrency = { key = "mojo_live", limit = 1 }
+
+# Hourly at :30: reads again the repositories whose head (mojo.live_heads)
+# moved since their last read, 60 a run, longest stale first, as mojo_retool
+# and mojo_versions read them (two clones each: the full history and a
+# blobless HEAD), and records each try in mojo.refreshed. 60 an hour drains
+# the backlog of ~1,950 repositories in about a day and a half; then a
+# repository's rows follow its head within about 7 hours (6 hours' rest after
+# a read, 24 for one over 1 GB like modular/modular; a failed read waits 6
+# hours, doubling up to a week). The same limits as mojo_retool.
+# MOJO_REFRESH_MAX_REPOS, _MIN_HOURS, _BIG_KB, _BIG_HOURS, _RETRY_HOURS and
+# _MAX_RETRY_HOURS override the defaults (pipelines/mojo_refresh.mojo).
+[pipelines.mojo_refresh]
+memory_gb = "auto..4"
+env = { DISTA_WORKER_SLOTS = "2" }
+# One run at a time of the pipelines that write these tables (mojo_history,
+# mojo_retool, mojo_versions and this one), across the cluster and a deploy's
+# handover: each reads a table whole and replaces it, or (mojo_history)
+# appends the repositories it found missing, so a run that read before
+# another's commit could write back old rows or add some twice
+# (src/rewrite.mojo). After a deploy a run of the new version waits at most
+# HANDOVER_WAIT_SECONDS for one of the old to end, so their runs stay well
+# under it: 60 repositories here, 50 in the others.
+concurrency = { key = "mojo_repo_rows", limit = 1 }
+
+# This Week in Mojo (pipelines/weekly_digest.mojo): Mondays at 04:30 Pacific,
+# for the week that ended. A draft is one request to GLM 5.3 on Modular
+# Cloud, about 12,000 to 23,000 tokens in and 6,000 to 17,000 out, most of
+# them reasoning (5 to 11 cents). ecosystem_week reads mojo.repos and
+# mojo.commits whole, as the console does, hence the 4 GB. No KIT_API_KEY
+# here: Kit drafts are made by production only (morca.toml).
+[pipelines.weekly_digest]
+memory_gb = "auto..4"
+secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key" }
+
+[pipelines.ballast]
+# Learned (morca #269), the subject of the test: pipelines/ballast.mojo has
+# each day's peaks. Run by hand, e.g.
+#   docker exec scheduler morca backfill ballast 2011-01-01..2011-01-22
+memory_gb = "auto"
+cpus = "auto"
+
+# Off here: the dev stack's mojo_activity is paused, so it would alert every
+# day, and the alerts are about production.
+[pipelines.activity_watch]
+enabled = false
+memory_gb = "auto..1"
+
+# The console, as in morca.toml but without the PostHog key: the dev
+# stack's hetzner.env has none, so its pages send no analytics.
+[apps.console]
+port = 8080
+lake = true
+env = { CONSOLE_UI_URL = "http://ui:8270" }
+secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key" }

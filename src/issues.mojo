@@ -8,17 +8,22 @@ limits as mojo_stats does (`stats.limited`, `stats.wait_seconds`).
 
 from std.time import sleep
 
-from iceberg.batch import ColumnBuilder, NestedBuilder, batch_of_columns
-from iceberg.nested import ColumnTree
-from iceberg.values import Datum
+from morca.tables import BatchBuilder
 from parquet import RecordBatch
 
 from cols import col, i64_at, str_at, strs_at
 from detect import long_of
 from fetch import github
 from jscan import Range, each, field, micros_to_iso, text, timestamp_micros
-from lake import issues_schema, json_strings, str_or_null, try_load, ts, ts_or_null
-from orca.civil import now
+from lake import (
+    add_str_or_null,
+    add_strs,
+    add_ts_or_null,
+    issues_schema,
+    try_load,
+)
+from morca.civil import now
+from overview import BASE_MONTH, DAY_US, Overview, month_of_days
 from stats import limited, state_of, wait_seconds
 
 
@@ -185,37 +190,25 @@ def issue_rows(b: RecordBatch) raises -> List[IssueRow]:
 
 
 def issues_batch(rows: List[IssueRow]) raises -> RecordBatch:
-    """`rows` as a batch of `mojo.issues`, columns in schema order (ids 1-5,
-    the labels, then 8-14; 6 and 7 are the labels' list and element)."""
-    var s = issues_schema()
-    var cs = List[ColumnBuilder]()
-    for id in [1, 2, 3, 4, 5]:
-        cs.append(ColumnBuilder.of(s, id))
-    var labels = NestedBuilder.of(s, 6)
-    var rest = List[ColumnBuilder]()
-    for id in [8, 9, 10, 11, 12, 13, 14]:
-        rest.append(ColumnBuilder.of(s, id))
+    """`rows` as a batch of `mojo.issues`."""
+    var b = BatchBuilder(issues_schema())
+    var cs = b.roots.copy()  # repo ... fetched_at, the labels at 5
+    var label = b.col("labels.element")
     for ref r in rows:
-        cs[0].add(Datum.string_(r.repo))
-        cs[1].add(Datum.long_(r.number))
-        cs[2].add(Datum.string_(r.kind))
-        cs[3].add(Datum.string_(r.state))
-        cs[4].add(Datum.string_(r.title))
-        labels.add(json_strings(r.labels))
-        rest[0].add(str_or_null(r.author))
-        rest[1].add(Datum.long_(r.comments))
-        rest[2].add(ts(r.created_at))
-        rest[3].add(ts(r.updated_at))
-        rest[4].add(ts_or_null(r.closed_at))
-        rest[5].add(ts_or_null(r.merged_at))
-        rest[6].add(ts(r.fetched_at))
-    var trees = List[ColumnTree]()
-    for ref c in cs:
-        trees.append(c.build_tree())
-    trees.append(labels.build())
-    for ref c in rest:
-        trees.append(c.build_tree())
-    return batch_of_columns(trees^)
+        b.add_str(cs[0], r.repo)
+        b.add_int(cs[1], r.number)
+        b.add_str(cs[2], r.kind)
+        b.add_str(cs[3], r.state)
+        b.add_str(cs[4], r.title)
+        add_strs(b, cs[5], label, r.labels)
+        add_str_or_null(b, cs[6], r.author)
+        b.add_int(cs[7], r.comments)
+        b.add_int(cs[8], r.created_at)
+        b.add_int(cs[9], r.updated_at)
+        add_ts_or_null(b, cs[10], r.closed_at)
+        add_ts_or_null(b, cs[11], r.merged_at)
+        b.add_int(cs[12], r.fetched_at)
+    return b^.build()
 
 
 def merge_issues(var old: List[IssueRow], new: List[IssueRow]) -> List[IssueRow]:
@@ -253,6 +246,11 @@ struct RepoIssues(Copyable, Movable):
     """Open, most recently updated first, at most `ISSUES_SHOWN`."""
     var prs: List[IssueRow]
     """Newest first (by created_at), at most `ISSUES_SHOWN`."""
+    var opened_at: List[Int64]
+    """When each issue and pull request was opened (microseconds), in the
+    order read: the repo page's Issues tab counts them over time."""
+    var closed_at: List[Int64]
+    """When each closed one was closed (a merge closes a pull request too)."""
 
     def __init__(out self):
         self.open_issues = 0
@@ -262,11 +260,18 @@ struct RepoIssues(Copyable, Movable):
         self.closed_prs = 0
         self.issues = List[IssueRow]()
         self.prs = List[IssueRow]()
+        self.opened_at = List[Int64]()
+        self.closed_at = List[Int64]()
 
     def total(self) -> Int:
         return self.open_issues + self.closed_issues + self.open_prs + self.merged_prs + self.closed_prs
 
     def add(mut self, r: IssueRow):
+        if r.created_at > 0:
+            self.opened_at.append(r.created_at)
+        var closed = r.closed_at if r.closed_at > 0 else r.merged_at
+        if r.state != "open" and closed > 0:
+            self.closed_at.append(closed)
         if r.kind == "pr":
             if r.state == "open":
                 self.open_prs += 1
@@ -309,14 +314,66 @@ def summarize(rows: List[IssueRow]) -> Dict[String, RepoIssues]:
     return out^
 
 
-def read_issues() raises -> Dict[String, RepoIssues]:
-    """`summarize` of mojo.issues' current snapshot; empty when the table
-    doesn't exist yet."""
+def read_issue_rows() raises -> List[IssueRow]:
+    """mojo.issues' current snapshot; empty when the table doesn't exist
+    yet."""
+    var rows = List[IssueRow]()
     var t = try_load("mojo", "issues")
     if not t or not t.value().metadata.has_current_snapshot:
-        return Dict[String, RepoIssues]()
-    var rows = List[IssueRow]()
+        return rows^
     for b in t.value().scan().to_batches():
         for ref r in issue_rows(b):
             rows.append(r.copy())
-    return summarize(rows)
+    return rows^
+
+
+def read_issues() raises -> Dict[String, RepoIssues]:
+    """`summarize` of mojo.issues' current snapshot."""
+    return summarize(read_issue_rows())
+
+
+def add_issue_months(mut ov: Overview, rows: List[IssueRow]):
+    """Fills `ov`'s issue curves, one value per month of `ov.months`: issues
+    opened and closed, and pull requests opened and merged, in that month.
+    An event before the first month counts in it; one after the last isn't
+    counted."""
+    var n = len(ov.months)
+    ov.issues_opened = List[Int64](length=n, fill=0)
+    ov.issues_closed = List[Int64](length=n, fill=0)
+    ov.prs_opened = List[Int64](length=n, fill=0)
+    ov.prs_merged = List[Int64](length=n, fill=0)
+    if n == 0:
+        return
+    var first = _month_index(ov.months[0])
+    for ref r in rows:
+        var opened = _slot(r.created_at, first, n)
+        if r.kind == "pr":
+            if opened >= 0:
+                ov.prs_opened[opened] += 1
+            var merged = _slot(r.merged_at, first, n)
+            if merged >= 0:
+                ov.prs_merged[merged] += 1
+        else:
+            if opened >= 0:
+                ov.issues_opened[opened] += 1
+            var closed = _slot(r.closed_at, first, n)
+            if closed >= 0:
+                ov.issues_closed[closed] += 1
+
+
+def _month_index(label: String) -> Int:
+    """Months since 1970-01 of a `month_label` (`2025-07`)."""
+    try:
+        var parts = label.split("-")
+        return (Int(parts[0]) - 1970) * 12 + Int(parts[1]) - 1
+    except:
+        return BASE_MONTH
+
+
+def _slot(at: Int64, first: Int, n: Int) -> Int:
+    """The index in the curves of the month of `at` (microseconds since the
+    epoch), counting from month `first`; -1 for none (0) or after the last."""
+    if at <= 0:
+        return -1
+    var k = max(month_of_days(Int(at // DAY_US)) - first, 0)
+    return k if k < n else -1

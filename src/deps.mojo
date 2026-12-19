@@ -5,8 +5,9 @@ publishes itself under, from its manifests: `pixi.toml`, `mojoproject.toml`,
 `manifest_deps` reads one file into `Dep` rows (`mojo_versions` stores them
 in `mojo.repo_deps`); `resolve` turns every repository's rows into the
 Mojo libraries each depends on and the repositories that depend on each,
-which the console computes when it builds its pages, so the reverse counts
-need no pipeline of their own.
+directly, through a fork of it, or through one of its dependents (second
+degree), which the console computes when it builds its pages, so the
+reverse counts need no pipeline of their own.
 
 The readers are line-based, like the version readers in `versions.mojo`: a
 manifest is TOML or YAML a person wrote by a template, and the few shapes
@@ -16,6 +17,23 @@ spec` item under `requirements:`) don't need a full parser.
 
 from overview import top_gains
 from versions import packages
+
+
+def republishes() -> Dict[String, String]:
+    """REPUBLISHES: repositories that republish another one's code without
+    being a GitHub fork of it, as their descriptions say ("Packaged
+    distribution of flare (ehsanmok/flare)"), by the lowercased republish,
+    to the repository they republish. `resolve` counts a project that
+    depends on one as a dependent of the upstream through a fork of it, as
+    for a fork (`ForkOf`). Curated: an entry is added when the republish's
+    description or README names its upstream, never guessed."""
+    var out = Dict[String, String]()
+    out["magmalake/flare_mlake"] = "ehsanmok/flare"
+    out["magmalake/json_mlake"] = "ehsanmok/json"
+    out["magmalake/mozz_mlake"] = "ehsanmok/mozz"
+    # Vendors the codec of libs/zstd rather than packaging the repository.
+    out["magmalake/zstd.mojo"] = "amarbaro/mojo-libs"
+    return out^
 
 comptime DEPENDS = "depends"
 """`relation` of a declared dependency."""
@@ -40,21 +58,45 @@ struct Dep(Copyable, Movable):
     """The package name as written."""
     var dep_repo: String
     """`owner/name` when the dependency is a GitHub URL (`git = ...`,
-    `url = ...`, `name @ git+https://...`), else empty."""
+    `url = ...`, `name @ git+https://...`) or GitHub's `owner/name`
+    shorthand (`git = "o/r"`, `github_shorthand`), else empty."""
     var section: String
     """Where in the file: `dependencies`, `feature.test.dependencies`,
     `package.run-dependencies`, `requirements.host`, `project.dependencies`."""
     var file: String
 
 
-def toolchain(name: String) -> Bool:
-    """Whether `name` is Modular's toolchain (`mojo`, `max`, ...) rather than
-    a library: every Mojo project depends on it, so it isn't counted."""
-    var n = norm_name(name)
+def modular_packages() -> List[String]:
+    """The packages Modular publishes on conda.modular.com (`max`, `max-nightly`)
+    as of 2026-11: its toolchain and tools, none of them a Mojo library of
+    the census, whatever repository is named like one (`mojo-python`)."""
+    return [
+        "max", "max-all", "max-benchmark", "max-core", "max-pipelines",
+        "max-python", "max-serve", "mblack", "modular", "mojo",
+        "mojo-compiler", "mojo-dev", "mojo-jupyter", "mojo-python",
+    ]
+
+
+def _carries_mojo(n: String) -> Bool:
+    """Whether the normalised name `n` is a package that installs Mojo
+    (`versions.packages`, and `max-pipelines`)."""
     for p in packages():
         if n == p:
             return True
-    return n == "max-pipelines" or n == "mojo-compiler" or n == "mblack"
+    return n == "max-pipelines"
+
+
+def toolchain(name: String) -> Bool:
+    """Whether `name` is Modular's toolchain (`mojo`, `max`, ...) or another
+    package of its channel (`modular_packages`) rather than a library: every
+    Mojo project depends on it, so it isn't counted."""
+    var n = norm_name(name)
+    if _carries_mojo(n):
+        return True
+    for p in modular_packages():
+        if n == p:
+            return True
+    return False
 
 
 def norm_name(name: String) -> String:
@@ -84,7 +126,7 @@ def github_repo(url: String) -> String:
     """`owner/name` of a GitHub URL (`https://github.com/o/r.git`,
     `git+https://github.com/o/r@v1`, `git@github.com:o/r.git`,
     `https://github.com/o/r/archive/v1.tar.gz`), or empty."""
-    var at = url.find("github.com")
+    var at = url.find("github.com").or_else(-1)
     if at < 0:
         return String()
     var i = at + 10
@@ -110,6 +152,41 @@ def github_repo(url: String) -> String:
     if name.byte_length() == 0:
         return String()
     return String(parts[0], "/", name)
+
+
+def _owner_char(c: UInt8) -> Bool:
+    """Whether `c` can be in a GitHub owner: a letter, a digit or `-`."""
+    return (
+        (c >= 48 and c <= 57) or (c >= 97 and c <= 122) or (c >= 65 and c <= 90)
+        or c == UInt8(ord("-"))
+    )
+
+
+def github_shorthand(spec: String) -> String:
+    """`owner/name` when a `git = "..."` spec is GitHub's shorthand for a
+    repository (`git = "Mosaad-M/json"`): no scheme or host, exactly one
+    `/`, an owner of letters, digits and `-` (not first), a name of
+    package-name characters, `.git` dropped; else empty."""
+    var s = String(spec.strip())
+    var slash = s.find("/").or_else(-1)
+    if slash <= 0 or s.find("/", slash + 1).or_else(-1) >= 0:
+        return String()
+    var owner = String(s[byte=:slash])
+    var name = String(s[byte = slash + 1 :])
+    if name.endswith(".git"):
+        var cut = String(name[byte = : name.byte_length() - 4])
+        name = cut^
+    if owner.byte_length() > 39 or owner.startswith("-"):
+        return String()
+    for c in owner.as_bytes():
+        if not _owner_char(c):
+            return String()
+    if name.byte_length() == 0 or name == "." or name == "..":
+        return String()
+    for c in name.as_bytes():
+        if not _name_char(c):
+            return String()
+    return String(owner, "/", name)
 
 
 def _strip_comment(line: String, after_space: Bool = False) -> String:
@@ -183,7 +260,7 @@ def _inline_str(value: String, key: String) -> String:
     empty."""
     var at = 0
     while True:
-        var i = value.find(key, at)
+        var i = value.find(key, at).or_else(-1)
         if i < 0:
             return String()
         at = i + 1
@@ -252,6 +329,8 @@ def _toml_dep(name: String, value: String, section: String, file: String) -> Dep
         if git.byte_length() > 0:
             kind = String("git")
             repo = github_repo(git)
+            if repo.byte_length() == 0:
+                repo = github_shorthand(git)
         elif url.byte_length() > 0:
             kind = String("url")
             repo = github_repo(url)
@@ -269,7 +348,7 @@ def _pep508(req: String, section: String, file: String) -> Optional[Dep]:
         return None
     var kind = String("pypi")
     var repo = String()
-    var at = r.find("@")
+    var at = r.find("@").or_else(-1)
     if at > 0:
         var url = String(String(r[byte = at + 1 :]).strip())
         repo = github_repo(url)
@@ -396,7 +475,7 @@ def _indent(line: String) -> Int:
 
 def _yaml_value(line: String) -> String:
     """The value of a `key: value` YAML line, unquoted; empty for none."""
-    var colon = line.find(":")
+    var colon = line.find(":").or_else(-1)
     if colon < 0:
         return String()
     return _unquote(String(line[byte = colon + 1 :]))
@@ -412,7 +491,7 @@ def _subst(value: String, context: Dict[String, String]) -> String:
     if inner.endswith("}}"):
         var cut = String(String(inner[byte = : inner.byte_length() - 2]).strip())
         inner = cut^
-    var bar = inner.find("|")
+    var bar = inner.find("|").or_else(-1)
     var lower = False
     if bar >= 0:
         lower = "lower" in String(inner[byte = bar + 1 :])
@@ -460,7 +539,7 @@ def recipe_deps(text: String, file: String) -> List[Dep]:
             req_key = String()
             continue
         if in_context >= 0 and ":" in line:
-            var k = String(line[byte = : line.find(":")])
+            var k = String(line[byte = : line.find(":").or_else(-1)])
             context[String(k.strip())] = _yaml_value(line)
             continue
         if in_package >= 0 and line.startswith("name:"):
@@ -503,13 +582,13 @@ def requirements_deps(text: String, file: String) -> List[Dep]:
             continue
         if line.startswith("-e ") or line.startswith("git+") or line.startswith("https://"):
             var url = String(String(line[byte = 3 :]).strip()) if line.startswith("-e ") else line
-            var egg = url.find("#egg=")
+            var egg = url.find("#egg=").or_else(-1)
             var name = _leading_name(String(url[byte = egg + 5 :])) if egg >= 0 else String()
             var repo = github_repo(url)
             if name.byte_length() == 0:
                 if repo.byte_length() == 0:
                     continue
-                name = String(repo[byte = repo.find("/") + 1 :])
+                name = String(repo[byte = repo.find("/").or_else(-1) + 1 :])
             out.append(Dep(String(DEPENDS), String("git") if "git+" in url else String("url"), name^, repo^, String("requirements"), file))
             continue
         if line.startswith("-"):
@@ -532,11 +611,11 @@ def is_recipe(path: String) -> Bool:
 
 
 def names_mojo_pkg(path: String, text: String) -> Bool:
-    """Whether the manifest `path` (`text`) depends on a Mojo package
-    (`toolchain`, less the `mblack` formatter): what makes a
+    """Whether the manifest `path` (`text`) depends on a package that
+    installs Mojo (`versions.packages`, `max-pipelines`): what makes a
     `pyproject.toml` or `requirements.txt` the way a repository gets Mojo."""
     for ref d in manifest_deps(path, text):
-        if d.relation == DEPENDS and toolchain(d.name) and norm_name(d.name) != "mblack":
+        if d.relation == DEPENDS and _carries_mojo(norm_name(d.name)):
             return True
     return False
 
@@ -625,16 +704,35 @@ struct DepGraph(Copyable, Movable):
     var declared: Dict[String, List[String]]
     """Every dependency each one declares (toolchain left out), by name as
     first written, sorted."""
+    var via_forks: Dict[String, List[String]]
+    """Of `used_by`, the ones that depend on it only through a fork of it,
+    sorted."""
+    var second: Dict[String, List[String]]
+    """The census repositories that depend on it through one of its
+    `used_by` (second degree), each once, sorted; none of them is in its
+    `used_by`, nor is it itself."""
 
     def __init__(out self):
         self.depends_on = Dict[String, List[String]]()
         self.used_by = Dict[String, List[String]]()
         self.declared = Dict[String, List[String]]()
+        self.via_forks = Dict[String, List[String]]()
+        self.second = Dict[String, List[String]]()
+
+
+@fieldwise_init
+struct ForkOf(Copyable, Movable):
+    """What GitHub says a repository named as a dependency was forked from
+    (mojo.dep_forks)."""
+
+    var parent: String
+    var source: String
+    """The root of its fork network."""
 
 
 def _short(repo: String) -> String:
     """The name part of `owner/name`."""
-    var slash = repo.find("/")
+    var slash = repo.find("/").or_else(-1)
     return String(repo[byte = slash + 1 :]) if slash >= 0 else repo
 
 
@@ -647,50 +745,251 @@ def _sorted(var xs: List[String]) -> List[String]:
     return xs^
 
 
-def resolve(repos: List[String], rows: List[RepoDep]) raises -> DepGraph:
+def _add_once(mut d: Dict[String, List[String]], key: String, value: String) raises:
+    """`value` appended to `d[key]` unless it is there already."""
+    if key not in d:
+        d[key] = List[String]()
+    for x in d[key]:
+        if x == value:
+            return
+    d[key].append(value)
+
+
+struct _Census(Movable):
+    """The census repositories by the names `resolve` matches a dependency
+    against: lowercased `owner/name` (old names too), the normalised name
+    part, and the names they publish."""
+
+    var by_lower: Dict[String, String]
+    """A lowercased `owner/name`, current or old (`aliases`), to the
+    repository in `repos`."""
+    var by_short: Dict[String, List[String]]
+    """A `norm_name` of a name part to the repositories that have it."""
+    var provided: Dict[String, List[String]]
+    """A published name (`norm_name`; workspace names left out) to the
+    repositories that publish it."""
+    var provided_py: Dict[String, List[String]]
+    """Of `provided`, the names published by a pyproject's `[project]`
+    table, which alone can be a PyPI project."""
+
+    def __init__(
+        out self, repos: List[String], rows: List[RepoDep], aliases: Dict[String, String]
+    ) raises:
+        self.by_lower = Dict[String, String]()
+        self.by_short = Dict[String, List[String]]()
+        self.provided = Dict[String, List[String]]()
+        self.provided_py = Dict[String, List[String]]()
+        for r in repos:
+            self.by_lower[r.lower()] = r
+            _add_once(self.by_short, norm_name(_short(r)), r)
+        for e in aliases.items():
+            var cur = e.value.lower()
+            if cur not in self.by_lower or e.key in self.by_lower:
+                continue
+            var r = self.by_lower[cur]
+            self.by_lower[e.key] = r
+            _add_once(self.by_short, norm_name(_short(e.key)), r)
+        for ref rd in rows:
+            if rd.dep.relation != PROVIDES or rd.dep.kind == "workspace":
+                continue
+            if rd.repo.lower() not in self.by_lower:
+                continue
+            var n = norm_name(rd.dep.name)
+            if n.byte_length() == 0:
+                continue
+            var owner = self.by_lower[rd.repo.lower()]
+            _add_once(self.provided, n, owner)
+            if rd.dep.kind == "pyproject":
+                _add_once(self.provided_py, n, owner)
+
+    def by_name(
+        self,
+        d: Dep,
+        me: String,
+        conda_forge: Dict[String, Bool],
+        stars: Dict[String, Int64],
+    ) raises -> String:
+        """The repository a dependency of `me` without a GitHub repository
+        resolves to by its name (`resolve`'s rules 2 and 3 as its kind
+        allows), or empty."""
+        if d.kind == "path" or d.kind == "url" or d.kind == "git":
+            return String()
+        var n = norm_name(d.name)
+        if d.kind == "pypi":
+            return _published(self.provided_py, n, me, stars)
+        if n in conda_forge:
+            return String()
+        var target = _published(self.provided, n, me, stars)
+        if target.byte_length() == 0 and n in self.by_short and len(self.by_short[n]) == 1:
+            target = self.by_short[n][0]
+        return target^
+
+
+def _owner(repo: String) -> String:
+    """The owner part of `owner/name`, lowercased."""
+    var slash = repo.find("/").or_else(-1)
+    return String(repo[byte = 0 : slash]).lower() if slash >= 0 else String()
+
+
+def _named(provided: Dict[String, List[String]], n: String) raises -> List[String]:
+    """Of the repositories that publish `n`, those whose own name is `n`."""
+    var out = List[String]()
+    if n in provided:
+        for p in provided[n]:
+            if norm_name(_short(p)) == n:
+                out.append(p)
+    return out^
+
+
+def _published(
+    provided: Dict[String, List[String]],
+    n: String,
+    me: String,
+    stars: Dict[String, Int64],
+) raises -> String:
+    """The repository that publishes `n` for a dependency of `me`: the only
+    one, or of several the one whose own name is `n`. When several have that
+    name too (a copy of a repository under another owner publishes what the
+    original does), `me`'s owner's, else the one with more stars than any
+    other (`stars`; 0 when it isn't there); else empty. The order of the
+    rows never decides."""
+    if n not in provided:
+        return String()
+    ref ps = provided[n]
+    if len(ps) == 1:
+        return ps[0]
+    var named = _named(provided, n)
+    if len(named) == 0:
+        return String()
+    if len(named) == 1:
+        return named[0]
+    var owner = _owner(me)
+    var mine = List[String]()
+    for p in named:
+        if _owner(p) == owner:
+            mine.append(p)
+    if len(mine) == 1:
+        return mine[0]
+    if len(mine) > 1:
+        named = mine^
+    var best = String()
+    var top: Int64 = -1
+    var tied = False
+    for p in named:
+        var s = stars.get(p, Int64(0))
+        if s > top:
+            best = p
+            top = s
+            tied = False
+        elif s == top:
+            tied = True
+    if tied:
+        return String()
+    return best^
+
+
+def conda_lookups(
+    repos: List[String],
+    rows: List[RepoDep],
+    aliases: Dict[String, String] = Dict[String, String](),
+) raises -> Dict[String, List[String]]:
+    """The `conda` dependencies of census repositories that `resolve` would
+    match to a census repository by name (rules 2 and 3), by `norm_name`,
+    each with the forms to ask conda-forge about: the normalised name, then
+    each other spelling as written, lowercased (`lightbug_http`), once.
+    Names with characters a package name can't have are left out. A name
+    several repositories of that name publish is asked about whichever of
+    them `resolve` picks (it has the stars; this doesn't). What mojo_stats
+    asks anaconda.org about for mojo.dep_names."""
+    var census = _Census(repos, rows, aliases)
+    var none = Dict[String, Bool]()
+    var no_stars = Dict[String, Int64]()
+    var out = Dict[String, List[String]]()
+    for ref rd in rows:
+        ref d = rd.dep
+        if d.relation != DEPENDS or d.kind != "conda" or d.dep_repo.byte_length() > 0:
+            continue
+        if toolchain(d.name) or rd.repo.lower() not in census.by_lower:
+            continue
+        var n = norm_name(d.name)
+        var plain = True
+        for c in n.as_bytes():
+            if not _name_char(c):
+                plain = False
+        if n.byte_length() == 0 or not plain:
+            continue
+        var me = census.by_lower[rd.repo.lower()]
+        var target = census.by_name(d, me, none, no_stars)
+        if target == me:
+            continue
+        if target.byte_length() == 0 and len(_named(census.provided, n)) < 2:
+            continue
+        _add_once(out, n, n)
+        _add_once(out, n, String(d.name.strip()).lower())
+    return out^
+
+
+def resolve(
+    repos: List[String],
+    rows: List[RepoDep],
+    forks: Dict[String, ForkOf] = Dict[String, ForkOf](),
+    aliases: Dict[String, String] = Dict[String, String](),
+    republished: Dict[String, String] = republishes(),
+    conda_forge: Dict[String, Bool] = Dict[String, Bool](),
+    stars: Dict[String, Int64] = Dict[String, Int64](),
+) raises -> DepGraph:
     """Each repository's dependencies that are census repositories, and the
     reverse.
 
     A dependency resolves to a repository of `repos`, in this order:
-    1. its GitHub URL (`git = "https://github.com/o/r"`), matched without
-       regard to case;
+    1. its GitHub repository (`git = "https://github.com/o/r"`, or the
+       shorthand `git = "o/r"`), matched without regard to case;
     2. a name a census repository publishes (its `[package]` name, a
        recipe's or a pyproject's name), when one repository does; when
-       several do, the one whose own name matches;
+       several do, the one whose own name matches; when several of those
+       do (`tendryAxel/numojo` is a copy of NuMojo and publishes `numojo`
+       too), the one of the dependent's owner, else the one with more
+       stars than any other (`stars`, by the name in `repos`), else none;
     3. a census repository whose name matches (`lightbug_http` for
        `Lightbug-HQ/lightbug_http`), when only one has it.
-    Names compare by `norm_name`. The toolchain (`mojo`, `max`, ...) and a
-    `path` dependency don't resolve, nor does a repository to itself.
+    Names compare by `norm_name`. Rules 2 and 3 depend on the kind, since a
+    name means a package of one index, and a wrong link is worse than a
+    missing one:
+    - `conda`: both, unless the name is a conda-forge package
+      (`conda_forge`, by `norm_name`, from mojo.dep_names): `requests` or
+      `sqlite` is conda-forge's, not a Mojo repository's of that name;
+    - `pypi`: only rule 2, and only to a repository that publishes the name
+      from a pyproject (`provides` kind `pyproject`), the only kind of name
+      that can be a PyPI project;
+    - `git`: neither: it names one repository, and when that isn't in the
+      census (and isn't a fork of a census repository) nothing else is;
+    - `url` and `path`: neither.
+    The toolchain and the other packages of Modular's channel (`toolchain`)
+    don't resolve, nor does a repository to itself.
+
+    A GitHub URL of a repository that isn't in `repos` but is a fork
+    (`forks`, keyed by the lowercased `owner/name`) resolves to its source,
+    or else its parent, when that is a census repository: the fork's
+    dependents are rolled up into it, and `via_forks` names the ones that
+    use it only that way. `second` is worked out from the resulting
+    `used_by`.
     Workspace names aren't used in (2): a workspace is often named after
-    the template it came from (`my-project`, `mojo`), not a package."""
+    the template it came from (`my-project`, `mojo`), not a package.
+
+    `aliases` maps the lowercased old names of renamed or transferred
+    repositories to their names in `repos` (`names.Names.current`): a
+    URL, a fork's parent or source, a row's own `repo` (mojo.repo_deps is
+    keyed by the name a repository was found under) and the name in (3)
+    under an old name resolve to the repository as it is named now.
+
+    `republished` (`republishes`) maps a republish to its upstream: a
+    dependency on the republish (a census repository or not) also makes the
+    project a dependent of the upstream, through a fork, when the upstream
+    is a census repository."""
     var g = DepGraph()
-    var by_lower = Dict[String, String]()
-    var by_short = Dict[String, List[String]]()
-    for r in repos:
-        by_lower[r.lower()] = r
-        var s = norm_name(_short(r))
-        if s not in by_short:
-            by_short[s] = List[String]()
-        by_short[s].append(r)
-    # Published names, by `norm_name`.
-    var provided = Dict[String, List[String]]()
-    for ref rd in rows:
-        if rd.dep.relation != PROVIDES or rd.dep.kind == "workspace":
-            continue
-        if rd.repo.lower() not in by_lower:
-            continue
-        var n = norm_name(rd.dep.name)
-        if n.byte_length() == 0:
-            continue
-        if n not in provided:
-            provided[n] = List[String]()
-        var owner = by_lower[rd.repo.lower()]
-        var have = False
-        for x in provided[n]:
-            if x == owner:
-                have = True
-        if not have:
-            provided[n].append(owner)
+    var census = _Census(repos, rows, aliases)
+    # Per repository, its targets, each True when declared directly and
+    # False when reached only through a fork.
     var deps = Dict[String, Dict[String, Bool]]()
     var declared = Dict[String, Dict[String, String]]()
     for ref rd in rows:
@@ -698,46 +997,65 @@ def resolve(repos: List[String], rows: List[RepoDep]) raises -> DepGraph:
         if d.relation != DEPENDS or toolchain(d.name):
             continue
         var me_low = rd.repo.lower()
-        if me_low not in by_lower:
+        if me_low not in census.by_lower:
             continue
-        var me = by_lower[me_low]
+        var me = census.by_lower[me_low]
         var n = norm_name(d.name)
         if me not in declared:
             declared[me] = Dict[String, String]()
         if n not in declared[me]:
             declared[me][n] = d.name
-        var target = String()
+        var target: String
+        var direct = True
         if d.dep_repo.byte_length() > 0:
-            target = by_lower.get(d.dep_repo.lower(), String())
-        elif d.kind != "path" and d.kind != "url":
-            if n in provided:
-                ref ps = provided[n]
-                if len(ps) == 1:
-                    target = ps[0]
-                else:
-                    for p in ps:
-                        if norm_name(_short(p)) == n:
-                            target = p
-            if target.byte_length() == 0 and n in by_short and len(by_short[n]) == 1:
-                target = by_short[n][0]
+            var low = d.dep_repo.lower()
+            target = census.by_lower.get(low, String())
+            if target.byte_length() == 0 and low in forks:
+                ref f = forks[low]
+                target = census.by_lower.get(f.source.lower(), String())
+                if target.byte_length() == 0:
+                    target = census.by_lower.get(f.parent.lower(), String())
+                direct = False
+        else:
+            target = census.by_name(d, me, conda_forge, stars)
+        # A republish of a census repository (`republishes`): its upstream
+        # too, as through a fork.
+        var upstream = String()
+        var named = target.lower() if target.byte_length() > 0 else d.dep_repo.lower()
+        if named.byte_length() > 0 and named in republished:
+            upstream = census.by_lower.get(republished.get(named, String()).lower(), String())
+        if upstream.byte_length() > 0 and upstream != me:
+            if me not in deps:
+                deps[me] = Dict[String, Bool]()
+            deps[me][upstream] = deps[me].get(upstream, False)
         if target.byte_length() == 0 or target == me:
             continue
         if me not in deps:
             deps[me] = Dict[String, Bool]()
-        deps[me][target] = True
+        deps[me][target] = deps[me].get(target, False) or direct
     for e in deps.items():
         var ts = List[String]()
-        for t in e.value.keys():
-            ts.append(t)
-            if t not in g.used_by:
-                g.used_by[t] = List[String]()
-            g.used_by[t].append(e.key)
+        for t in e.value.items():
+            ts.append(t.key)
+            if t.key not in g.used_by:
+                g.used_by[t.key] = List[String]()
+            g.used_by[t.key].append(e.key)
+            if not t.value:
+                if t.key not in g.via_forks:
+                    g.via_forks[t.key] = List[String]()
+                g.via_forks[t.key].append(e.key)
         g.depends_on[e.key] = _sorted(ts^)
     var targets = List[String]()
     for t in g.used_by.keys():
         targets.append(t)
     for t in targets:
         g.used_by[t] = _sorted(g.used_by[t].copy())
+        if t in g.via_forks:
+            g.via_forks[t] = _sorted(g.via_forks[t].copy())
+    for t in targets:
+        var s = second_degree(t, g.used_by)
+        if len(s) > 0:
+            g.second[t] = s^
     for e in declared.items():
         var ns = List[String]()
         for v in e.value.values():
@@ -746,10 +1064,32 @@ def resolve(repos: List[String], rows: List[RepoDep]) raises -> DepGraph:
     return g^
 
 
+def second_degree(repo: String, used_by: Dict[String, List[String]]) raises -> List[String]:
+    """The repositories that depend on `repo` through one of its dependents
+    (`used_by[repo]`) and not directly, each once however many of them it
+    goes through, sorted; `repo` itself is left out, which a cycle would
+    bring in."""
+    var out = List[String]()
+    if repo not in used_by:
+        return out^
+    var seen = Dict[String, Bool]()
+    seen[repo] = True
+    for u in used_by[repo]:
+        seen[u] = True
+    for u in used_by[repo]:
+        if u not in used_by:
+            continue
+        for v in used_by[u]:
+            if v not in seen:
+                seen[v] = True
+                out.append(v)
+    return _sorted(out^)
+
+
 def owner_of(repo: String) -> String:
     """The owner part of `owner/name`, lowercased: GitHub owners are the
     same whatever their case."""
-    var slash = repo.find("/")
+    var slash = repo.find("/").or_else(-1)
     return String(repo[byte=:slash]).lower() if slash >= 0 else repo.lower()
 
 
@@ -786,6 +1126,17 @@ struct Depended(Copyable, Movable):
         self.forks = 0
 
 
+def other_owners(repo: String, users: List[String]) -> List[String]:
+    """Of `users`, the repositories whose owner isn't `repo`'s: who else
+    depends on it, which its badge counts (#241)."""
+    var owner = owner_of(repo)
+    var out = List[String]()
+    for u in users:
+        if owner_of(u) != owner:
+            out.append(u)
+    return out^
+
+
 def _internal(owner: String, users: List[String]) -> Int64:
     var n = Int64(0)
     for u in users:
@@ -820,7 +1171,7 @@ def _depended_rows(
             rows.append(r^)
             continue
         if o not in at:
-            var slash = repos[i].find("/")
+            var slash = repos[i].find("/").or_else(-1)
             at[o] = len(rows)
             rows.append(Depended(String(repos[i][byte=:slash], "/*"), o, True))
             users[o] = Dict[String, Bool]()

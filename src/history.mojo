@@ -5,16 +5,20 @@ version at each commit, and the commits where one of those changed.
 default `$TMPDIR/mojo_history`), walks its first-parent history once with
 `git log --numstat --summary`, and reads a manifest or lock file only at the
 commits that touch one. It also reads the clone's tags (`git
-for-each-ref refs/tags`). `read_tags` reads only the tags, from a clone
-without file contents, for a repository whose history mojo.commits already
-has. It needs `git` on the PATH.
+for-each-ref refs/tags`) and its contributors (`contributors.read_authors`).
+`read_tags_and_authors` reads only those two, from a clone without file
+contents, for a repository whose history mojo.commits already has. It needs
+`git` on the PATH.
 """
 
 from std.os import getenv
 
 from dista import Seq
 
-from command import STDERR_DROP, STDERR_MERGE, TIMED_OUT, git, make_dirs, remove_tree
+from contributors import AuthorMonth, read_authors
+from filemix import FileMix
+
+from command import STDERR_DROP, STDERR_MERGE, git, make_dirs, remove_tree
 from retry import backoff_ms, env_int, log_retry, nap_ms
 from deps import names_mojo_pkg
 from versions import (
@@ -36,7 +40,7 @@ comptime SUBJECT_MAX = 200
 """Bytes of a commit subject kept (cut on a codepoint boundary)."""
 
 
-def cut_subject(s: StringSlice) -> String:
+def cut_subject(s: StringSpan) -> String:
     """`s` to at most `SUBJECT_MAX` bytes, on a codepoint boundary."""
     if s.byte_length() <= SUBJECT_MAX:
         return String(s)
@@ -69,6 +73,9 @@ struct CommitRow(Copyable, Movable):
     """`rattler`, `conda-build` or `none` (`versions.packaging`)."""
     var subject: String
     """The first line of the commit message, at most `SUBJECT_MAX` bytes."""
+    var changes: String
+    """What kinds of files it changed and how much (`FileMix.encode`); empty
+    for a row read before #121's file mix."""
 
 
 @fieldwise_init
@@ -118,12 +125,15 @@ struct History(Copyable, Movable):
     var commits: Seq[CommitRow]
     var migrations: Seq[MigrationRow]
     var tags: Seq[TagRow]
+    var authors: Seq[AuthorMonth]
+    """Its contributors by month (`contributors.read_authors`)."""
 
     @staticmethod
     def empty(repo: String) -> Self:
         """A history with no rows and no error."""
         return Self(
-            repo, String(), Seq[CommitRow](), Seq[MigrationRow](), Seq[TagRow]()
+            repo, String(), Seq[CommitRow](), Seq[MigrationRow](), Seq[TagRow](),
+            Seq[AuthorMonth](),
         )
 
 
@@ -152,7 +162,7 @@ def parse_tags(repo: String, output: String) -> List[TagRow]:
             continue
         var annotated = String(f[1]) == "tag"
         var target = String(f[3]) if annotated and f[3].byte_length() > 0 else String(f[2])
-        var at = Int64(0)
+        var at: Int64
         try:
             at = Int64(Int(String(f[4]).strip())) * 1_000_000
         except:
@@ -215,7 +225,7 @@ def safe_repo(repo: String) -> Bool:
     return slashes == 1 and not repo.startswith(".") and ".." not in repo
 
 
-def is_bazel_file(path: StringSlice) -> Bool:
+def is_bazel_file(path: StringSpan) -> Bool:
     """The files that make a repository a Bazel one, at its root."""
     return (
         path == "MODULE.bazel"
@@ -225,7 +235,7 @@ def is_bazel_file(path: StringSlice) -> Bool:
     )
 
 
-def is_python_manifest(path: StringSlice) -> Bool:
+def is_python_manifest(path: StringSpan) -> Bool:
     """A root `pyproject.toml` or `requirements*.txt`: where a Python build
     tool is told to install Mojo."""
     if "/" in path:
@@ -235,7 +245,7 @@ def is_python_manifest(path: StringSlice) -> Bool:
     )
 
 
-def is_tool_file(path: StringSlice) -> Bool:
+def is_tool_file(path: StringSpan) -> Bool:
     """Whether a change to `path` can change a commit's tooling or Mojo
     version, so the version is read again (Bazel's files only change the
     tooling, recipes only the packaging: neither needs a read)."""
@@ -246,7 +256,7 @@ def is_tool_file(path: StringSlice) -> Bool:
     )
 
 
-def is_mojo_file(path: StringSlice) -> Bool:
+def is_mojo_file(path: StringSpan) -> Bool:
     """Whether `path` is Mojo source, in either extension."""
     return path.endswith(".mojo") or path.endswith(".🔥")
 
@@ -360,6 +370,8 @@ struct _State:
     var pack: String
     var version: String
     var source: String
+    var mix: FileMix
+    """This commit's files (`filemix`); reset at each commit."""
 
     def __init__(out self):
         self.f = ToolFiles()
@@ -378,6 +390,7 @@ struct _State:
         self.py_touched = False
         self.lines = 0
         self.files = 0
+        self.mix = FileMix()
 
     def mark(mut self, path: String, exists: Bool):
         """Records that `path` now exists (or no longer does), if it is a
@@ -448,14 +461,16 @@ def _read_python(dir: String, sha: String, mut st: _State) raises:
 def _version(dir: String, sha: String, st: _State) raises -> Tuple[String, String]:
     """The Mojo version at `sha` and the file it came from, or two empty
     strings. Lock files win over manifests: a lock names the version that
-    was actually resolved, a manifest only the range asked for. Python
-    files count only when a Python manifest depends on Mojo (`py_mojo`),
-    and the `pyproject.toml` also when pixi reads it."""
+    was actually resolved, a manifest only the range asked for; and
+    `pixi.lock` wins over a `magic.lock` left from before a move to pixi
+    (`versions.lock_files`). Python files count only when a Python manifest
+    depends on Mojo (`py_mojo`), and the `pyproject.toml` also when pixi
+    reads it."""
     var locks = List[String]()
-    if st.f.magic_lock:
-        locks.append("magic.lock")
     if st.f.pixi_lock:
         locks.append("pixi.lock")
+    if st.f.magic_lock:
+        locks.append("magic.lock")
     for l in locks:
         var v = lock_version(_show(dir, sha, l))
         if v.byte_length() > 0:
@@ -532,15 +547,16 @@ def _finish(repo: String, dir: String, mut st: _State, mut out: History) raises:
     out.commits.append(
         CommitRow(
             repo, st.sha, st.at, st.seq, st.lines, st.files, st.tool,
-            st.version, st.source, st.pack, st.subject,
+            st.version, st.source, st.pack, st.subject, st.mix.encode(),
         )
     )
+    st.mix = FileMix()
     st.seq += 1
     st.touched = False
     st.py_touched = False
 
 
-def _path_of(line: StringSlice) -> String:
+def _path_of(line: StringSpan) -> String:
     """The path in a `--summary` line: ` create mode 100644 <path>`."""
     var s = String(line)
     var at = 0
@@ -577,6 +593,7 @@ def _parse_log(repo: String, dir: String, log: String, mut out: History) raises:
         # a delete plus a create) and lines from numstat, so both follow the
         # running totals without ever listing a tree.
         if line.startswith(" create mode "):
+            st.mix.created()
             var p = _path_of(line)
             if is_mojo_file(p):
                 st.files += 1
@@ -592,6 +609,9 @@ def _parse_log(repo: String, dir: String, log: String, mut out: History) raises:
         if len(cols) == 3:
             var p = String(cols[2])
             # Binary files print "-" for both counts.
+            var plus = Int64(Int(cols[0])) if String(cols[0]) != "-" else Int64(0)
+            var minus = Int64(Int(cols[1])) if String(cols[1]) != "-" else Int64(0)
+            st.mix.add(p, plus, minus)
             if is_mojo_file(p) and String(cols[0]) != "-":
                 st.lines += Int64(Int(cols[0])) - Int64(Int(cols[1]))
             if is_tool_file(p):
@@ -621,9 +641,15 @@ def read_history(repo: String) raises -> History:
     return out^
 
 
-def read_tags(repo: String) raises -> History:
-    """Reads only one repository's git tags on a worker, from a clone without
-    file contents.
+def _add_authors(repo: String, dir: String, mut out: History) raises:
+    """Appends the clone's contributors by month to `out.authors`."""
+    for ref a in read_authors(repo, dir):
+        out.authors.append(a.copy())
+
+
+def read_tags_and_authors(repo: String) raises -> History:
+    """Reads only one repository's git tags and contributors on a worker,
+    from a clone without file contents.
     No commits: a bare clone with `--filter=blob:none`; errors come back in
     `error`."""
     var out = History.empty(repo)
@@ -637,9 +663,10 @@ def read_tags(repo: String) raises -> History:
             out.error = String("git clone failed: ", clone[1].strip())
         else:
             _read_tags(repo, dir, out)
+            _add_authors(repo, dir, out)
     except e:
         out = History.empty(repo)
-        out.error = String("reading its tags: ", e)
+        out.error = String("reading its tags and authors: ", e)
     try:
         remove_tree(dir)
     except:
@@ -688,6 +715,10 @@ def _read_history(repo: String, mut out: History) raises:
                 _read_tags(repo, dir, out)
             except:
                 pass  # the history stands without its tags
+            try:
+                _add_authors(repo, dir, out)
+            except:
+                pass  # and without its contributors
         except e:
             out.error = String("reading its git log: ", e)
     remove_tree(dir)

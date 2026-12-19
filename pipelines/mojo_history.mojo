@@ -1,13 +1,16 @@
 """Clones each newly found Mojo repository and records its commits, tooling,
-packaging and Mojo version changes, and tags; repositories it has read
-before are skipped (mojo_retool reads them again).
+packaging and Mojo version changes, tags, and contributors by month (commit
+authors and co-authors as hashed emails, bots left out); repositories it has
+read before are skipped (mojo_refresh reads them again, hourly, once their
+head moves; mojo_retool all of them, by hand).
 
 Keyed by the `repo` column of `mojo.repos` (`owner/name`), 50 repositories
 a run, and a sensor, so each snapshot mojo_repos commits starts runs for the
 repositories it adds. The run's one step is a gather over
 its keys: it sends every repository to a dista task (`read_history`: a
-bare clone and one `git log`), then appends what comes back to
-`mojo.commits` and `mojo.migrations` as one snapshot each.
+bare clone, one `git log` of the first-parent history and one of every
+commit's authors), then appends what comes back to `mojo.commits`,
+`mojo.migrations` and `mojo.contributors` as one snapshot each.
 
 Each repository's git tags go to `mojo.tags`, with the tooling, packaging
 and Mojo version at the tagged commit when it is on the first-parent
@@ -16,11 +19,14 @@ history. A repository read before tags were takes them from its rows in
 reads it again.
 
 A rerun doesn't duplicate rows: a repository already in `mojo.commits` gets
-no commits or migrations again, and one already in `mojo.tags` no tags. A
-repository with a history but no tags yet (read before tags were) is
-cloned without file contents and only its tags read (`read_tags`), so
-`orca backfill --rerun mojo_history @all` fills `mojo.tags` for every
-repository and leaves the other tables as they are.
+no commits or migrations again, one already in `mojo.tags` no tags, and one
+already in `mojo.contributors` no contributors. A repository with a history
+but no tags or no contributors yet (read before they were) is cloned
+without file contents and only its tags and contributors read
+(`read_tags_and_authors`), so
+`morca backfill --rerun --allow-append mojo_history @all` (safe here, as
+nothing is appended twice) fills `mojo.tags` and `mojo.contributors` for
+every repository and leaves the other tables as they are.
 `MOJO_HISTORY_MAX_KB` skips repositories GitHub says are bigger than that
 (for local runs; modular/modular is gigabytes).
 """
@@ -28,43 +34,43 @@ repository and leaves the other tables as they are.
 from std.os import getenv, setenv
 
 from dista import ObjectRef, Seq, Task
-from iceberg.batch import ColumnBuilder, batch_of
-from iceberg.values import Datum
-from orca import Ctx, Gather, Name, Pipeline, Step, Tasks, orca_main
-from orca.keyed import Keyed
-from orca.tables import append, ensure_table, scan, table
+from morca import Ctx, Gather, Name, Pipeline, Step, Tasks, morca_main
+from morca.keyed import Keyed
+from morca.tables import BatchBuilder, append, ensure_table, scan, table
 
 from cols import col, i64_at, str_at
-from history import History, TagRow, join_tags, read_history, read_tags
+from contributors import AuthorMonth, contributors_batch
+from history import History, TagRow, join_tags, read_history, read_tags_and_authors
 from lake import (
     COMMITS,
+    CONTRIBUTORS,
     MIGRATIONS,
     REPOS,
     TAGS,
+    add_str_or_null,
+    add_ts_or_null,
     commits_schema,
+    contributors_schema,
     migrations_schema,
-    str_or_null,
     tags_schema,
-    ts_or_null,
-    ts,
 )
 
 
 # The dista tasks of this pipeline: functions that run on a worker process.
 # Both take the repository name and return a `History` (errors included, so
-# a task never fails the run); `Tasks[...]` lists them for the runtime orca
+# a task never fails the run); `Tasks[...]` lists them for the runtime morca
 # starts at the beginning of a run, which a step reaches through
 # `ctx.runtime`. A worker does the clone, so the step process never holds a
 # repository.
 comptime ReadHistory = Task[String, History, read_history]
-comptime ReadTags = Task[String, History, read_tags]
+comptime ReadTags = Task[String, History, read_tags_and_authors]
 comptime HistoryTasks = Tasks[ReadHistory, ReadTags]
 
 
 def _sizes(mut ctx: Ctx) raises -> Dict[String, Int64]:
     """`size_kb` of every repository in mojo.repos, at the step's pinned
     snapshot (a declared read, so lineage runs back to gharchive.events)."""
-    # `table` and `scan` (unlike a plain `t.scan()`) go through orca: the
+    # `table` and `scan` (unlike a plain `t.scan()`) go through morca: the
     # scan is pinned to the snapshot the step first read, so a retry sees the
     # same repositories, and the dataset is checked against `reads=`.
     var out = Dict[String, Int64]()
@@ -127,21 +133,24 @@ def _done(mut ctx: Ctx, dataset: String = COMMITS) raises -> Dict[String, Bool]:
 
 def histories(mut ctx: Ctx, keys: Seq[Name]) raises -> Int:
     """Reads the git history of up to 50 repositories and appends their new
-    commits, migrations and tags.
+    commits, migrations, tags and contributors.
     The repositories are the run's `keys`, and each table gets one snapshot.
     Returns the number of commits appended.
 
     A repository falls in one of three groups, decided by what the tables
-    already hold: both commits and tags (skipped); commits but no tags
-    (`tags_only`, read by the cheaper `read_tags`); neither (a full
-    `read_history`). A repository that failed has no rows, so the next run
-    over it tries it again."""
+    already hold: commits, tags and contributors (skipped); commits but no
+    tags or no contributors (`tags_only`, read by the cheaper
+    `read_tags_and_authors`); no commits (a full `read_history`). A
+    repository that failed has no rows, so the next run over it tries it
+    again."""
     var commits_t = ensure_table(ctx, COMMITS, commits_schema())
     var migrations_t = ensure_table(ctx, MIGRATIONS, migrations_schema())
     var tags_t = ensure_table(ctx, TAGS, tags_schema())
+    var contributors_t = ensure_table(ctx, CONTRIBUTORS, contributors_schema())
     var sizes = _sizes(ctx)
     var done = _done(ctx)
     var tagged = _done(ctx, TAGS)
+    var counted = _done(ctx, CONTRIBUTORS)
     # 0 means no limit; local runs set it to skip modular/modular.
     var max_kb = Int64(Int(getenv("MOJO_HISTORY_MAX_KB", "0")))
     ref rt = ctx.runtime[HistoryTasks]()
@@ -153,8 +162,8 @@ def histories(mut ctx: Ctx, keys: Seq[Name]) raises -> Int:
     var tags_only = List[String]()
     for i in range(len(keys)):
         var repo = keys.items[i].text
-        if repo in done and repo in tagged:
-            ctx.log(String(repo, ": already in mojo.commits and mojo.tags, skipped"))
+        if repo in done and repo in tagged and repo in counted:
+            ctx.log(String(repo, ": already in mojo.commits, mojo.tags and mojo.contributors, skipped"))
             continue
         var kb = sizes.get(repo, Int64(0))
         if max_kb > 0 and kb > max_kb:
@@ -167,39 +176,16 @@ def histories(mut ctx: Ctx, keys: Seq[Name]) raises -> Int:
         else:
             refs.append(rt.remote[ReadHistory](repo))
     var known_commits = _commits_of(ctx, tags_only)
-    # Column builders for all three tables, filled as results arrive and
-    # appended once below: a run is one snapshot per table, however many
-    # repositories it read. (`ColumnBuilder.of(schema, n)` is the column
-    # with field id n.)
-    var ts_ = tags_schema()
-    var t_repo = ColumnBuilder.of(ts_, 1)
-    var t_tag = ColumnBuilder.of(ts_, 2)
-    var t_commit = ColumnBuilder.of(ts_, 3)
-    var t_ann = ColumnBuilder.of(ts_, 4)
-    var t_at = ColumnBuilder.of(ts_, 5)
-    var t_tool = ColumnBuilder.of(ts_, 6)
-    var t_ver = ColumnBuilder.of(ts_, 7)
-    var t_pack = ColumnBuilder.of(ts_, 8)
-
-    var cs = commits_schema()
-    var ms = migrations_schema()
-    var c_repo = ColumnBuilder.of(cs, 1)
-    var c_sha = ColumnBuilder.of(cs, 2)
-    var c_at = ColumnBuilder.of(cs, 3)
-    var c_seq = ColumnBuilder.of(cs, 4)
-    var c_lines = ColumnBuilder.of(cs, 5)
-    var c_files = ColumnBuilder.of(cs, 6)
-    var c_tool = ColumnBuilder.of(cs, 7)
-    var c_ver = ColumnBuilder.of(cs, 8)
-    var c_src = ColumnBuilder.of(cs, 9)
-    var c_pack = ColumnBuilder.of(cs, 10)
-    var c_subj = ColumnBuilder.of(cs, 11)
-    var m_repo = ColumnBuilder.of(ms, 1)
-    var m_sha = ColumnBuilder.of(ms, 2)
-    var m_at = ColumnBuilder.of(ms, 3)
-    var m_kind = ColumnBuilder.of(ms, 4)
-    var m_from = ColumnBuilder.of(ms, 5)
-    var m_to = ColumnBuilder.of(ms, 6)
+    # Batches for all three tables, filled as results arrive and appended
+    # once below: a run is one snapshot per table, however many repositories
+    # it read. (`roots` are the schema's top-level columns, in order.)
+    var tb = BatchBuilder(tags_schema())
+    var tc = tb.roots.copy()
+    var cb = BatchBuilder(commits_schema())
+    var cc = cb.roots.copy()
+    var mb = BatchBuilder(migrations_schema())
+    var mc = mb.roots.copy()
+    var authors = List[AuthorMonth]()
     var failed = 0
     var first_error = String()
     for i in range(len(refs)):
@@ -224,57 +210,68 @@ def histories(mut ctx: Ctx, keys: Seq[Name]) raises -> Int:
             join_tags(tags, known_commits)
         if names[i] not in tagged:
             for ref t in tags:
-                t_repo.add(Datum.string_(t.repo))
-                t_tag.add(Datum.string_(t.tag))
-                t_commit.add(Datum.string_(t.commit))
-                t_ann.add(Datum.bool_(t.annotated))
-                t_at.add(ts_or_null(t.tagged_at))
-                t_tool.add(str_or_null(t.tooling))
-                t_ver.add(str_or_null(t.mojo_version))
-                t_pack.add(str_or_null(t.packaging))
+                tb.add_str(tc[0], t.repo)
+                tb.add_str(tc[1], t.tag)
+                tb.add_str(tc[2], t.commit)
+                tb.add_bool(tc[3], t.annotated)
+                add_ts_or_null(tb, tc[4], t.tagged_at)
+                add_str_or_null(tb, tc[5], t.tooling)
+                add_str_or_null(tb, tc[6], t.mojo_version)
+                add_str_or_null(tb, tc[7], t.packaging)
+        if names[i] not in counted:
+            for ref a in h.authors.items:
+                authors.append(a.copy())
         if names[i] in done:
-            ctx.log(String(names[i], ": ", len(tags), " tags (history already read)"))
+            ctx.log(String(
+                names[i], ": ", len(tags), " tags, ", len(h.authors),
+                " contributor-months (history already read)",
+            ))
             continue
         var last_lines = Int64(0)
         if len(h.commits) > 0:
             last_lines = h.commits.items[len(h.commits) - 1].mojo_lines
         ctx.log(String(
             names[i], ": ", len(h.commits), " commits, ", len(h.migrations),
-            " migrations, ", len(tags), " tags, ", last_lines, " lines of Mojo now",
+            " migrations, ", len(tags), " tags, ", len(h.authors), " contributor-months, ",
+            last_lines, " lines of Mojo now",
         ))
         for ref c in h.commits.items:
-            c_repo.add(Datum.string_(c.repo))
-            c_sha.add(Datum.string_(c.sha))
-            c_at.add(ts(c.committed_at))
-            c_seq.add(Datum.long_(c.seq))
-            c_lines.add(Datum.long_(c.mojo_lines))
-            c_files.add(Datum.long_(c.mojo_files))
-            c_tool.add(Datum.string_(c.tooling))
-            c_ver.add(str_or_null(c.mojo_version))
-            c_src.add(str_or_null(c.version_source))
-            c_pack.add(str_or_null(c.packaging))
-            c_subj.add(str_or_null(c.subject))
+            cb.add_str(cc[0], c.repo)
+            cb.add_str(cc[1], c.sha)
+            cb.add_int(cc[2], c.committed_at)
+            cb.add_int(cc[3], c.seq)
+            cb.add_int(cc[4], c.mojo_lines)
+            cb.add_int(cc[5], c.mojo_files)
+            cb.add_str(cc[6], c.tooling)
+            add_str_or_null(cb, cc[7], c.mojo_version)
+            add_str_or_null(cb, cc[8], c.version_source)
+            add_str_or_null(cb, cc[9], c.packaging)
+            add_str_or_null(cb, cc[10], c.subject)
+            cb.add_null(cc[11])  # `changes`: mojo_retool fills it
         for ref m in h.migrations.items:
-            m_repo.add(Datum.string_(m.repo))
-            m_sha.add(Datum.string_(m.sha))
-            m_at.add(ts(m.committed_at))
-            m_kind.add(Datum.string_(m.kind))
-            m_from.add(str_or_null(m.from_value))
-            m_to.add(str_or_null(m.to_value))
-    # `append` is orca's: it records the step, run and attempt in the
+            mb.add_str(mc[0], m.repo)
+            mb.add_str(mc[1], m.sha)
+            mb.add_int(mc[2], m.committed_at)
+            mb.add_str(mc[3], m.kind)
+            add_str_or_null(mb, mc[4], m.from_value)
+            add_str_or_null(mb, mc[5], m.to_value)
+    # `append` is morca's: it records the step, run and attempt in the
     # snapshot's summary, and a retry that finds its own earlier commit
     # returns it instead of appending again.
-    var n = len(c_repo)
+    var n = cb.rows()
     if n > 0:
-        _ = append(ctx, commits_t, [batch_of([c_repo^, c_sha^, c_at^, c_seq^, c_lines^, c_files^, c_tool^, c_ver^, c_src^, c_pack^, c_subj^])])
-    if len(m_repo) > 0:
-        _ = append(ctx, migrations_t, [batch_of([m_repo^, m_sha^, m_at^, m_kind^, m_from^, m_to^])])
-    var n_tags = len(t_repo)
+        _ = append(ctx, commits_t, [cb^.build()])
+    if mb.rows() > 0:
+        _ = append(ctx, migrations_t, [mb^.build()])
+    var n_tags = tb.rows()
     if n_tags > 0:
-        _ = append(ctx, tags_t, [batch_of([t_repo^, t_tag^, t_commit^, t_ann^, t_at^, t_tool^, t_ver^, t_pack^])])
+        _ = append(ctx, tags_t, [tb^.build()])
+    if len(authors) > 0:
+        _ = append(ctx, contributors_t, [contributors_batch(authors)])
     ctx.log(String(
-        len(refs), " repositories read (", len(tags_only), " for tags only, ",
-        failed, " failed), ", n, " commits, ", n_tags, " tags",
+        len(refs), " repositories read (", len(tags_only), " for tags and contributors only, ",
+        failed, " failed), ", n, " commits, ", n_tags, " tags, ", len(authors),
+        " contributor-months",
     ))
     # Some failures are normal (a deleted repository, a clone timeout). All of
     # them is not: that points at something shared (git, the network, the
@@ -290,7 +287,7 @@ def histories(mut ctx: Ctx, keys: Seq[Name]) raises -> Int:
 # `Gather` runs the step once per run with all the run's keys as a `Seq`
 # (a `Mapped` step runs once per partition). Here the keys are repository
 # names, and one run reads up to `keys_per_run` of them. `reads` and `writes`
-# are enforced by `orca.tables` and give the lineage the UI draws: REPOS is
+# are enforced by `morca.tables` and give the lineage the UI draws: REPOS is
 # read only, which is what makes this a sensor on it.
 comptime Histories = Step[
     "histories",
@@ -300,15 +297,15 @@ comptime Histories = Step[
     Gather,
     retries=1,
     reads=[REPOS],
-    writes=[COMMITS, MIGRATIONS, TAGS],
+    writes=[COMMITS, MIGRATIONS, TAGS, CONTRIBUTORS],
 ]
 # `Keyed` partitions are names read from a column of a dataset (the distinct
 # `repo` values of the current `mojo.repos`), not a calendar. `sensor=True`:
 # when a run of another pipeline commits a snapshot of a dataset this one
 # reads and doesn't write (mojo.repos), the scheduler starts a run over the
 # keys that snapshot added. `workers=4` sizes the dista cluster a run gets on
-# Kubernetes (locally orca forks `ORCA_WORKERS`); how many clones run at once
-# on the Hetzner server is `DISTA_WORKER_SLOTS` in orca.toml. `max_runs` stays
+# Kubernetes (locally morca forks `MORCA_WORKERS`); how many clones run at once
+# on the Hetzner server is `DISTA_WORKER_SLOTS` in morca.toml. `max_runs` stays
 # at its default of 1: one run at a time.
 comptime MojoHistory = Pipeline[
     "mojo_history",
@@ -322,6 +319,6 @@ comptime MojoHistory = Pipeline[
 
 
 def main() raises:
-    if not getenv("ORCA_WAREHOUSE"):
-        _ = setenv("ORCA_WAREHOUSE", "build/warehouse")
-    orca_main[MojoHistory]()
+    if not getenv("MORCA_WAREHOUSE"):
+        _ = setenv("MORCA_WAREHOUSE", "build/warehouse")
+    morca_main[MojoHistory]()

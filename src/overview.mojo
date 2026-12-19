@@ -130,7 +130,10 @@ struct Overview(Movable):
     """The numbers of the Overview page."""
 
     var repos: Int
-    """Repositories in mojo.repos."""
+    """Repositories in mojo.repos, less the incidental ones."""
+    var incidental: Int
+    """The incidental Mojo repositories (`incidental.is_incidental`) left
+    out of every number here."""
     var with_history: Int
     var commits: Int
     var commits_30: Int
@@ -174,9 +177,17 @@ struct Overview(Movable):
     var tool_pixi: List[Int64]
     var tool_bazel: List[Int64]
     var tool_python: List[Int64]
+    var issues_opened: List[Int64]
+    """Per month of `months`, from mojo.issues (`issues.add_issue_months`):
+    issues opened, issues closed, pull requests opened and merged. Empty
+    until they are added."""
+    var issues_closed: List[Int64]
+    var prs_opened: List[Int64]
+    var prs_merged: List[Int64]
 
     def __init__(out self):
         self.repos = 0
+        self.incidental = 0
         self.with_history = 0
         self.commits = 0
         self.commits_30 = 0
@@ -210,6 +221,10 @@ struct Overview(Movable):
         self.tool_pixi = List[Int64]()
         self.tool_bazel = List[Int64]()
         self.tool_python = List[Int64]()
+        self.issues_opened = List[Int64]()
+        self.issues_closed = List[Int64]()
+        self.prs_opened = List[Int64]()
+        self.prs_merged = List[Int64]()
 
 
 struct Recent(Movable):
@@ -242,6 +257,9 @@ struct Builder(Movable):
     in the month, -1 for none."""
     var cell_lines: List[Int64]
     var cell_tool: List[UInt8]
+    var cell_commits: List[Int32]
+    """The repository's commits in the month, so `finish` can leave a
+    skipped repository's out of `commits_by_month`."""
     var commits_by_month: List[Int64]
     var cut30: Int64
     var cut60: Int64
@@ -256,6 +274,7 @@ struct Builder(Movable):
         self.cell_seq = List[Int64]()
         self.cell_lines = List[Int64]()
         self.cell_tool = List[UInt8]()
+        self.cell_commits = List[Int32]()
         self.commits_by_month = List[Int64](length=self.months, fill=0)
         self.cut30 = Int64(now_days - 30) * DAY_US
         self.cut60 = Int64(now_days - 60) * DAY_US
@@ -274,6 +293,7 @@ struct Builder(Movable):
         self.cell_seq.resize(n, -1)
         self.cell_lines.resize(n, 0)
         self.cell_tool.resize(n, 0)
+        self.cell_commits.resize(n, 0)
         return len(self.accs) - 1
 
     def id_of(self, name: String) -> Int:
@@ -310,6 +330,7 @@ struct Builder(Movable):
         )
         self.commits_by_month[k] += 1
         var cell = id * self.months + k
+        self.cell_commits.unsafe_ptr()[unsafe_offset=cell] += 1
         if seq >= self.cell_seq.unsafe_ptr()[unsafe_offset=cell]:
             self.cell_seq.unsafe_ptr()[unsafe_offset=cell] = seq
             self.cell_lines.unsafe_ptr()[unsafe_offset=cell] = lines
@@ -339,13 +360,18 @@ struct Builder(Movable):
         self.accs[id].version = version
         self.accs[id].estimate = estimate
 
-    def finish(self, repos: Int) -> Overview:
-        """The overview, for `repos` repositories in mojo.repos."""
+    def finish(self, repos: Int, skip: Dict[String, Bool] = Dict[String, Bool]()) -> Overview:
+        """The overview, for `repos` repositories in mojo.repos, leaving out
+        the ones `skip` names (the incidental ones): they count in no number,
+        series or bucket, and `incidental` says how many there were."""
         var o = Overview()
-        o.repos = repos
+        for ref a in self.accs:
+            if a.name in skip:
+                o.incidental += 1
+        o.repos = repos - o.incidental
         var now_month = month_of_days(self.now_days)
         for ref a in self.accs:
-            if a.commits == 0:
+            if a.commits == 0 or a.name in skip:
                 continue
             o.with_history += 1
             o.commits += a.commits
@@ -370,6 +396,8 @@ struct Builder(Movable):
         var ebg = Groups()
         var efg = Groups()
         for ref a in self.accs:
+            if a.name in skip:
+                continue
             var is_active = a.commits > 0 and a.last_at >= self.cut_active
             var why = unversioned(a.commits, a.tool)
             bg.add(bucket_of(a.version, why), a.version, is_active)
@@ -410,7 +438,14 @@ struct Builder(Movable):
         var seq_p = self.cell_seq.unsafe_ptr()
         var lines_p = self.cell_lines.unsafe_ptr()
         var tool_p = self.cell_tool.unsafe_ptr()
+        var commits_by_month = self.commits_by_month.copy()
         for r in range(len(self.accs)):
+            if self.accs[r].name in skip:
+                for k in range(m):
+                    commits_by_month[k] -= Int64(self.cell_commits[r * m + k])
+        for r in range(len(self.accs)):
+            if self.accs[r].name in skip:
+                continue
             var started = False
             var carry_lines = Int64(0)
             var carry_tool = TOOL_NONE
@@ -440,7 +475,7 @@ struct Builder(Movable):
             o.months.append(month_label(BASE_MONTH + k))
             o.lines_series.append(lines[k])
             o.repos_series.append(nrepos[k])
-            o.commits_series.append(self.commits_by_month[k])
+            o.commits_series.append(commits_by_month[k])
             o.tool_none.append(none[k])
             o.tool_magic.append(magic[k])
             o.tool_pixi.append(pixi[k])
@@ -530,7 +565,7 @@ def bucket_color(bucket: String) -> String:
         return String("var(--border)")
     if bucket == "other":
         return String("var(--c5)")
-    var dot = bucket.find(".")
+    var dot = bucket.find(".").or_else(-1)
     if dot < 0:
         return String("var(--c5)")
     try:

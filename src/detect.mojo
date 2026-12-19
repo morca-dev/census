@@ -8,9 +8,21 @@ or `.🔥` files or a `mojoproject.toml`); `verify` asks GitHub about each
 candidate: its `language`, its `pixi.toml` or `mojoproject.toml` naming a
 Mojo package, and for a push, whether the pushed commit touched `.mojo`
 files.
+
+GH Archive's recent hours carry no push or create events and pull
+requests without their repositories' `language` (a few thousand events an
+hour in 2026-11, against 150,000 with 114,000 pushes in 2025-06), so a
+repository whose name doesn't say "mojo" and that nobody forks is never a
+candidate from the events: magmalake/flare_mlake and json_mlake weren't.
+`search_candidates` adds the repositories GitHub's search gives for
+`language:Mojo` created on a day (and, for a recent day, pushed since),
+whatever their name.
 """
 
+from std.time import sleep
+
 from fetch import Reply, github, raw_file
+from morca.civil import now
 from jscan import Range, each, field, path, text, timestamp_micros
 from versions import names_mojo
 
@@ -24,7 +36,8 @@ struct Candidate(Copyable, Movable):
 
     var repo: String
     var signals: String
-    """Comma-separated: `language`, `push`, `manifest`, `description`, `name`."""
+    """Comma-separated: `language`, `search`, `push`, `manifest`,
+    `description`, `name`."""
     var first_seen: Int64
     var sha: String
     """A pushed commit that may touch `.mojo` files, for `verify`."""
@@ -50,7 +63,7 @@ struct Candidate(Copyable, Movable):
         """Lower is checked first: the strongest signs, and the cheapest.
         mojo_repos checks in this order because its GitHub budget may run out
         before the list does."""
-        if self.has("language"):
+        if self.has("language") or self.has("search"):
             return 0
         if self.has("push"):
             return 1
@@ -69,7 +82,7 @@ def _lower(c: UInt8) -> UInt8:
     return c
 
 
-def contains_ci(b: Span[UInt8, _], s: Int, e: Int, needle: StringSlice) -> Bool:
+def contains_ci(b: Span[UInt8, _], s: Int, e: Int, needle: StringSpan) -> Bool:
     """Whether `b[s:e]` contains `needle` (lowercase ASCII), ignoring case."""
     # Events are scanned as raw bytes, with no JSON parse or allocation, since
     # this runs on every event of the day; the fields are
@@ -233,6 +246,8 @@ struct RepoInfo(Copyable, Movable):
     var language: String
     var fork: Bool
     var topics: List[String]
+    var id: Int64
+    """GitHub's repository id, which a rename or transfer keeps."""
 
 
 def topics_of(b: Span[UInt8, _], obj: Range) -> List[String]:
@@ -280,6 +295,34 @@ def parse_repo(body: String) -> RepoInfo:
         text(b, field(b, all, "language")),
         text(b, field(b, all, "fork")) == "true",
         topics_of(b, all),
+        long_of(text(b, field(b, all, "id"))),
+    )
+
+
+@fieldwise_init
+struct ForkInfo(Copyable, Movable):
+    """Whether a repository is a fork, and of what, from a `GET
+    /repos/{owner}/{repo}` reply."""
+
+    var repo: String
+    """GitHub's `full_name`."""
+    var fork: Bool
+    var parent: String
+    """The repository it was forked from (`parent.full_name`), or ""."""
+    var source: String
+    """The root of its fork network (`source.full_name`): the same as
+    `parent` for a fork of a repository that isn't one."""
+
+
+def parse_fork(body: String) -> ForkInfo:
+    """The fork fields of a `GET /repos/{owner}/{repo}` reply."""
+    var b = body.as_bytes()
+    var all = Range(0, len(b))
+    return ForkInfo(
+        text(b, field(b, all, "full_name")),
+        text(b, field(b, all, "fork")) == "true",
+        text(b, field(b, field(b, all, "parent"), "full_name")),
+        text(b, field(b, field(b, all, "source"), "full_name")),
     )
 
 
@@ -308,29 +351,40 @@ def _commit_touches_mojo(repo: String, sha: String, mut remaining: Int) raises -
     return False
 
 
-def verify(c: Candidate) raises -> Verdict:
-    """Asks GitHub whether `c` is a Mojo repository. The checks go from
-    cheapest to dearest: the repository itself (one API call), its manifests
-    (raw files, which GitHub doesn't count against the API limit), and the
-    pushed commit (a second API call, made only if budget is left)."""
-    var empty = RepoInfo(c.repo, 0, 0, 0, "", "", "", 0, "", False, List[String]())
-    var r = github(String("/repos/", c.repo))
+def repo_verdict(repo: String, status: Int, body: String, remaining: Int) -> Verdict:
+    """The verdict GitHub's `GET /repos/{owner}/{repo}` reply settles on its
+    own (`limited`, `gone`, `fork`, or `mojo` by `language`), or outcome ""
+    with the repository's fields when `verify` has to look further."""
+    var empty = RepoInfo(repo, 0, 0, 0, "", "", "", 0, "", False, List[String](), 0)
     # GitHub answers 403 or 429 when the rate limit is used up: not a verdict
     # on the repository, so the caller stops and tries it again later.
-    if r.status == 403 or r.status == 429:
-        return Verdict("limited", "", empty^, r.remaining)
+    if status == 403 or status == 429:
+        return Verdict("limited", "", empty^, remaining)
     # Any other status, 404 for a deleted repository among them, settles it
     # as `gone`.
-    if r.status != 200:
-        return Verdict("gone", String("HTTP ", r.status), empty^, r.remaining)
-    var info = parse_repo(r.body)
-    var remaining = r.remaining
+    if status != 200:
+        return Verdict("gone", String("HTTP ", status), empty^, remaining)
+    var info = parse_repo(body)
     if info.fork:
         # Forks of modular/mojo are most "Mojo" repositories in the events;
         # they aren't libraries.
         return Verdict("fork", "", info^, remaining)
     if info.language == "Mojo":
         return Verdict("mojo", "language", info^, remaining)
+    return Verdict("", "", info^, remaining)
+
+
+def verify(c: Candidate) raises -> Verdict:
+    """Asks GitHub whether `c` is a Mojo repository. The checks go from
+    cheapest to dearest: the repository itself (one API call), its manifests
+    (raw files, which GitHub doesn't count against the API limit), and the
+    pushed commit (a second API call, made only if budget is left)."""
+    var r = github(String("/repos/", c.repo))
+    var v = repo_verdict(c.repo, r.status, r.body, r.remaining)
+    if v.outcome.byte_length() > 0:
+        return v^
+    var info = v.info.copy()
+    var remaining = v.remaining
     # A repository GitHub doesn't call Mojo may still be a Mojo project: its
     # manifest names a Mojo package.
     for f in ["pixi.toml", "mojoproject.toml"]:
@@ -341,3 +395,167 @@ def verify(c: Candidate) raises -> Verdict:
         if _commit_touches_mojo(info.repo, c.sha, remaining):
             return Verdict("mojo", "push", info^, remaining)
     return Verdict("not mojo", "", info^, remaining)
+
+
+@fieldwise_init
+struct Asked(Copyable, Movable):
+    """The latest thing `mojo.checked` says about a repository."""
+
+    var at: Int64
+    """`checked_at`, microseconds."""
+    var outcome: String
+    """A `Verdict`'s outcome, or `unchecked`: no API budget was left for it."""
+    var candidate: Candidate
+    """The row's signals, first_seen and sha: all a later run needs to check
+    a repository that waited, without its day's events."""
+
+    def pending(self) -> Bool:
+        """Whether it still waits for a check."""
+        return self.outcome == "unchecked"
+
+
+def answer(mut asked: Dict[String, Asked], var a: Asked) raises:
+    """Adds a row of `mojo.checked` to `asked` unless it already has a newer
+    one for the repository. The table is an append-only log of answers (a
+    repository can be `unchecked` on one day and `mojo` on a later one, or
+    `not mojo` and later `mojo`), so the newest `checked_at` wins, whatever
+    order the rows are read in."""
+    var repo = a.candidate.repo
+    if repo in asked and asked[repo].at > a.at:
+        return
+    asked[repo] = a^
+
+
+comptime RECHECK_DAYS = 7
+"""How long a `not mojo` answer that GitHub's search contradicted stands
+before it is asked again (`ask_again`)."""
+
+
+def ask_again(a: Asked, c: Candidate, now: Int64) -> Bool:
+    """Whether a repository already answered about is asked again, as `c`,
+    at `now` (microseconds). `unchecked` always is. `not mojo` is when this
+    run's GitHub search for `language:Mojo` gave it (a repository can start
+    with a few `.mojo` files and become a Mojo one later): at once if that
+    answer was given without the search's word, else once `RECHECK_DAYS`
+    have passed, so a repository the search keeps giving and `verify` keeps
+    turning down costs a check a week, not one a day. `mojo`, `fork` and
+    `gone` stand."""
+    if a.pending():
+        return True
+    if a.outcome != "not mojo" or not c.has("search"):
+        return False
+    return not a.candidate.has("search") or now - a.at >= Int64(RECHECK_DAYS) * 86_400_000_000
+
+
+def to_ask(
+    found: Dict[String, Candidate],
+    known: Dict[String, Bool],
+    asked: Dict[String, Asked],
+    now: Int64,
+) raises -> List[Candidate]:
+    """The candidates mojo_repos checks, strongest signs first: the run's
+    `found` that aren't in mojo.repos (`known`) and that `mojo.checked`
+    (`asked`) has no standing answer for (`ask_again`), then the ones an
+    earlier run had no API budget for, from any day."""
+    var todo = List[Candidate]()
+    for e in found.items():
+        if e.key in known:
+            continue
+        if e.key in asked:
+            ref a = asked[e.key]
+            if not ask_again(a, e.value, now):
+                continue
+            if not a.pending():
+                # Asked again: the census saw it first when it first asked,
+                # and why it did is kept with why it asks now.
+                var c = e.value.copy()
+                for s in a.candidate.signals.split(","):
+                    if s.byte_length() > 0:
+                        c.add(String(s))
+                if a.candidate.first_seen > 0:
+                    c.first_seen = min(c.first_seen, a.candidate.first_seen)
+                todo.append(c^)
+                continue
+        todo.append(e.value.copy())
+    # Their signals and sha were kept in mojo.checked, so they are checked
+    # without reading the old day's candidates again.
+    for e in asked.items():
+        if e.value.pending() and e.key not in found and e.key not in known:
+            todo.append(e.value.candidate.copy())
+    # Strongest signs first (`Candidate.rank`), so that when the budget runs
+    # out it is the weakest guesses (a repository whose name merely contains
+    # "mojo") that wait. An insertion sort: stable, and the list is small.
+    for i in range(1, len(todo)):
+        var j = i
+        while j > 0 and todo[j - 1].rank() > todo[j].rank():
+            todo.swap_elements(j - 1, j)
+            j -= 1
+    return todo^
+
+
+comptime SEARCH_PAGES = 10
+"""GitHub's search gives at most 1,000 results a query: 10 pages of 100."""
+
+
+def search_queries(day: String, recent: Bool) -> List[String]:
+    """The `q=` values (URL-encoded) for a day's search: the Mojo
+    repositories created that day, and for a recent day (a daily run) those
+    pushed on it or since, which finds an active repository found before
+    neither way. Forks are left out by GitHub's search."""
+    var out: List[String] = [String("language:Mojo+created:", day)]
+    if recent:
+        out.append(String("language:Mojo+pushed:%3E%3D", day))
+    return out^
+
+
+def parse_search(body: String) -> Tuple[Int, List[Candidate]]:
+    """GitHub's `GET /search/repositories` reply: `total_count`, and a
+    `search` candidate per item, first seen when it was last pushed."""
+    var b = body.as_bytes()
+    var all = Range(0, len(b))
+    var out = List[Candidate]()
+    for item in each(b, field(b, all, "items")):
+        var name = text(b, field(b, item, "full_name"))
+        if name.byte_length() == 0 or text(b, field(b, item, "fork")) == "true":
+            continue
+        out.append(Candidate(name, "search", timestamp_micros(b, field(b, item, "pushed_at")), ""))
+    return (Int(long_of(text(b, field(b, all, "total_count")))), out^)
+
+
+def _search_wait(r: Reply, attempt: Int) raises -> Int:
+    """Seconds to wait out the search API's rate limit (30 requests a
+    minute with a token, 10 without): `Retry-After`, else until
+    `X-RateLimit-Reset`, else 20 s more each attempt; at most 90."""
+    if r.retry_after >= 0:
+        return min(max(r.retry_after, 1), 90)
+    if r.reset > 0:
+        return min(max(r.reset - Int(now()) + 1, 1), 90)
+    return 20 * (attempt + 1)
+
+
+def search_candidates(day: String, recent: Bool) raises -> Tuple[List[Candidate], String]:
+    """The repositories GitHub's search says are Mojo ones for `day`
+    (`search_queries`), and a note on an answer it couldn't use ("" for
+    none). A rate limit is waited out (a backfill runs a day after another);
+    one that lasts over three waits raises, failing the run rather than
+    skipping the day's search silently."""
+    var out = List[Candidate]()
+    for ref q in search_queries(day, recent):
+        for page in range(1, SEARCH_PAGES + 1):
+            var path = String("/search/repositories?q=", q, "&per_page=100&page=", page)
+            var r = github(path)
+            var attempt = 0
+            while (r.status == 403 or r.status == 429) and attempt < 3:
+                sleep(Float64(_search_wait(r, attempt)))
+                attempt += 1
+                r = github(path)
+            if r.status == 403 or r.status == 429:
+                raise Error("GitHub search ", q, ": still rate limited (HTTP ", r.status, ")")
+            if r.status != 200:
+                return (out^, String("search ", q, " page ", page, ": HTTP ", r.status))
+            var got = parse_search(r.body)
+            var n = len(got[1])
+            out.extend(got[1].copy())
+            if n < 100 or page * 100 >= got[0]:
+                break
+    return (out^, String())

@@ -3,7 +3,7 @@ embeds search queries with: where it is downloaded from, its files, and the
 hash of its weights that names its revision (`model_rev`).
 
 A missing file comes from the stack's own bucket when it has a copy
-(`mirror_of`: `<bucket of ORCA_WAREHOUSE>/models/...`), and otherwise from
+(`mirror_of`: `<bucket of MORCA_WAREHOUSE>/models/...`), and otherwise from
 Hugging Face, after which it is copied to the bucket, so a stack downloads
 from Hugging Face once."""
 
@@ -44,7 +44,7 @@ def mirror_of(warehouse: String) -> String:
     if getenv("MOJO_EMBED_MODEL_URL") or not warehouse.startswith("s3://"):
         return String()
     var rest = String(warehouse[byte = 5 :])
-    var slash = rest.find("/")
+    var slash = rest.find("/").or_else(-1)
     var bucket = rest if slash < 0 else String(rest[byte = : slash])
     return String("s3://", bucket, "/", MIRROR_PATH)
 
@@ -67,13 +67,13 @@ def ensure_model(dir: String) raises -> List[String]:
     if len(missing) == 0:
         return log^
     var url = getenv("MOJO_EMBED_MODEL_URL", DEFAULT_URL)
-    var mirror = mirror_of(getenv("ORCA_WAREHOUSE"))
+    var mirror = mirror_of(getenv("MORCA_WAREHOUSE"))
     var io = FileIOResolver()
     var downloaded = List[String]()
     var src = url
     for ref f in missing:
         var path = dir + "/" + f
-        var parent = String(path[byte = : path.rfind("/")])
+        var parent = String(path[byte = : path.rfind("/").or_else(-1)])
         makedirs(parent, exist_ok=True)
         var t0 = perf_counter_ns()
         # The whole body arrives before the file is opened, so a failed

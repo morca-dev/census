@@ -17,7 +17,6 @@ root `pixi.toml`, `mojoproject.toml`, `pyproject.toml`, `requirements*.txt`
 and a `recipe.yaml` of its own), the rows of `mojo.repo_deps`.
 """
 
-from std.os import getenv
 
 from deps import Dep, declared_count, dedupe, encode_deps, is_recipe, manifest_deps
 from command import STDERR_DROP, TIMED_OUT, git, remove_tree
@@ -27,6 +26,7 @@ from versions import (
     SOURCE_DATE,
     SOURCE_REPO,
     file_version,
+    lock_files,
     lock_version,
     manifest_version,
     pick_version,
@@ -82,7 +82,7 @@ struct HeadVersion(Copyable, Movable):
 
 def _base(path: String) -> String:
     """The last component of `path`."""
-    var slash = path.rfind("/")
+    var slash = path.rfind("/").or_else(-1)
     if slash < 0:
         return path
     return String(path[byte = slash + 1 :])
@@ -118,15 +118,19 @@ def classify(paths: List[String]) -> Candidates:
     # root (`root`): a nested `pixi.lock` belongs to some example or
     # dependency, not to the project. CI and Docker files can live deeper.
     var c = Candidates()
+    var locks = lock_files()
+    var found = List[Bool](length=len(locks), fill=False)
     for p in paths:
         var base = _base(p)
         var low = base.lower()
         var root = base == p
-        if root and (
-            p == "magic.lock" or p == "pixi.lock" or p == "uv.lock"
-            or p == "poetry.lock" or p == "pdm.lock"
-        ):
-            c.lock.append(p)
+        var lock = -1
+        if root:
+            for i in range(len(locks)):
+                if p == locks[i]:
+                    lock = i
+        if lock >= 0:
+            found[lock] = True
         elif root and (
             p == "pixi.toml" or p == "mojoproject.toml" or p == "pyproject.toml"
             or p == "requirements.txt" or p == "requirements-dev.txt"
@@ -151,6 +155,11 @@ def classify(paths: List[String]) -> Candidates:
             c.docker.append(p)
         elif root and low.startswith("readme"):
             c.readme.append(p)
+    # The lock files in `lock_files` order, not the tree's (alphabetical):
+    # `pixi.lock` is read before a `magic.lock` left beside it.
+    for i in range(len(locks)):
+        if found[i]:
+            c.lock.append(locks[i])
     _trim(c.ci)
     _trim(c.docker)
     _trim(c.readme)
@@ -249,7 +258,7 @@ def read_head_version(repo: String) raises -> HeadVersion:
     Errors (a repository gone, a failed clone) come back in `error`, so one
     bad repository doesn't fail the rest of its run."""
     var out = HeadVersion.empty(repo)
-    var dir: String = ""
+    var dir: String
     try:
         if not safe_repo(repo):
             out.error = String("not a repository name: ", repo)
