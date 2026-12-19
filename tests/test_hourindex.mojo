@@ -3,7 +3,7 @@
     pixi run test
 """
 
-from std.os import getenv
+from std.os import getenv, setenv
 from std.time import perf_counter_ns
 from std.testing import TestSuite, assert_equal, assert_true
 
@@ -14,10 +14,11 @@ from morca.tables import Table
 
 from cols import str_at
 from activity import Acc, ReleaseRow, add_event, finish, fold_hours
+from daymerge import merge_groups
 from days import days_of
 from detect import Candidate, scan_event
-from events import EventParser
-from hourindex import HourIndex, candidates_from, write_marker
+from events import EventParser, hour_url
+from hourindex import HOUR_MICROS, HourIndex, candidates_from, write_marker
 from lake import CANDIDATES_SCHEMA, GH_RELEASES_SCHEMA, REPO_HOUR_SCHEMA
 from jscan import Range, scan_event as scan_line, text, timestamp_micros
 
@@ -181,6 +182,46 @@ def test_no_marker_without_a_day() raises:
         var files = write_marker(day, which, tables[which])
         assert_equal(len(files), 1)
         assert_equal(files.files()[0].record_count, 1)
+
+
+def test_late_events_count_in_the_files_hour() raises:
+    """An OpenDigger file's events of other days count in the file's hour;
+    those of its own day keep theirs."""
+    var day = Int64(20_800) * 86_400_000_000
+    var index = HourIndex()
+    index.file_hour = day + 15 * HOUR_MICROS
+    var none = List[UInt8]()
+    index.add("PushEvent", "a/b", "u", day + 15 * HOUR_MICROS + 5, Span(none))
+    index.add("PushEvent", "a/b", "u", day + 2 * HOUR_MICROS, Span(none))  # late, the same day
+    index.add("PushEvent", "a/b", "u", day - 1, Span(none))  # the day before
+    index.add("WatchEvent", "a/b", "u", day - 900 * 86_400_000_000, Span(none))  # years late
+    assert_equal(index.events, 4)
+    assert_equal(len(index.cells), 2)
+    assert_equal(index.cells[0].hour, day + 15 * HOUR_MICROS)
+    assert_equal(index.cells[0].pushes, 2)
+    assert_equal(index.cells[0].stars, 1)
+    assert_equal(index.cells[1].hour, day + 2 * HOUR_MICROS)
+    # GH Archive's hours keep every event's own time.
+    var own = HourIndex()
+    own.add("PushEvent", "a/b", "u", day - 1, Span(none))
+    assert_equal(own.cells[0].hour, day - HOUR_MICROS)
+
+
+def test_merge_groups() raises:
+    var small: List[Int] = [90, 80, 0, 70]
+    assert_equal(merge_groups(small, 1000), [0, 0, 0, 0])
+    var big: List[Int] = [400, 400, 400, 0, 1200, 300]
+    assert_equal(merge_groups(big, 1000), [0, 0, 1, 1, 2, 3])
+    assert_equal(len(merge_groups(List[Int](), 1000)), 0)
+
+
+def test_source_by_day() raises:
+    _ = setenv("GHARCHIVE_OPENDIGGER_FROM", "")
+    assert_equal(hour_url("2026-12-18", 5), "https://data.gharchive.org/2026-12-18-5.json.gz")
+    _ = setenv("GHARCHIVE_OPENDIGGER_FROM", "2026-09-07")
+    assert_equal(hour_url("2026-09-06", 5), "https://data.gharchive.org/2026-09-06-5.json.gz")
+    assert_equal(hour_url("2026-09-07", 5), "https://gharchive.open-digger.net/2026-09-07-5.json.gz")
+    _ = setenv("GHARCHIVE_OPENDIGGER_FROM", "")
 
 
 def main() raises:

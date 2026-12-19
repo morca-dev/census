@@ -326,7 +326,7 @@ def _page(
         body,
         "</div></main>",
         "<footer><div class=wrap><p>An independent project; Mojo is a trademark of Modular Inc.",
-        " Data from <a href='https://www.gharchive.org' rel=noopener>GH Archive</a>, read by the",
+        " Data from <a href='https://www.gharchive.org' rel=noopener>GH Archive</a> and <a href='https://open-digger.cn' rel=noopener>OpenDigger</a>, read by the",
         " mojo-census pipelines on <a href='https://orca.mojourney.dev' rel=noopener>morca</a>: the hour's",
         " public GitHub events, the repositories with Mojo in them, and what their lock files",
         " say at each commit.</p>",
