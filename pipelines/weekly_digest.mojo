@@ -35,8 +35,10 @@ gained and lost; one only wrapped differently is none). A week's rows replace th
 earlier run of that week wrote.
 
 `ecosystem_week` runs once per week, after it (`ecosystem.week_facts`):
-libraries whose first Mojo commit is in the week, the ones that gained the most stars, the
-releases published and the Mojo versions repositories moved to, incidental
+libraries whose first Mojo commit is in the week, how many had commits
+(mojo.commits), the stars gained and the libraries that gained the most
+(the daily counts in mojo.repo_stats, Monday to Monday), the releases
+GH Archive has, listed but not counted, and the Mojo versions repositories moved to, incidental
 Mojo repos left out, as the console counts them. A library without a
 description on GitHub gets the first sentence of its README. A week's rows replace the
 ones an earlier run wrote.
@@ -106,7 +108,6 @@ from spotlight import (
 )
 from spotlight_queue import Queued, load_all, queue_root
 from lake import (
-    ACTIVITY,
     COMMITS,
     DIGEST_BROADCASTS,
     DIGEST_DRAFTS,
@@ -677,7 +678,7 @@ comptime EcosystemWeekStep = Step[
     Mapped,
     after=ModularWeekStep,
     retries=1,
-    reads=[REPOS, COMMITS, REPO_STATS, ACTIVITY, RELEASES, MIGRATIONS],
+    reads=[REPOS, COMMITS, REPO_STATS, RELEASES, MIGRATIONS],
     replaces=[DIGEST_ECOSYSTEM],
 ]
 # `Gather`: once per run, so the run's weeks take their spotlights in
@@ -692,7 +693,7 @@ comptime SpotlightStep = Step[
     Gather,
     after=EcosystemWeekStep,
     retries=1,
-    reads=[REPOS, COMMITS, REPO_STATS, ACTIVITY, RELEASES, MIGRATIONS, DIGEST_SPOTLIGHTS],
+    reads=[REPOS, COMMITS, REPO_STATS, RELEASES, MIGRATIONS, DIGEST_SPOTLIGHTS],
     writes=[DIGEST_SPOTLIGHTS],
 ]
 # `Gather` after `Gather`: once per run, with every week's `ModularWeek`. It reads the

@@ -267,7 +267,9 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   are made from the ids. The prompt, the answer and the Markdown go to
   `digest.drafts`, and the Markdown to `weekly/<week>.md` when
   `WEEKLY_DRAFTS_DIR` is set. `ecosystem_week` counts the week's new
-  libraries, the ones that gained the most stars, the releases published and
+  libraries, the ones with commits (`mojo.commits`), the stars gained and the
+  libraries that gained the most (`mojo.repo_stats`' daily counts, Monday to
+  Monday), the releases GH Archive has (listed, not counted: it has few) and
   the Mojo versions repositories moved to (`src/ecosystem.mojo`), as the
   console counts them, a library without a description on GitHub with its
   README's first sentence (`src/readme.mojo`), into `digest.ecosystem`; `draft_issue` puts the two
