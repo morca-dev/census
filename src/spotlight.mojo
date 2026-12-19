@@ -53,8 +53,9 @@ comptime SYSTEM = (
     "\n"
     "Use only what the material says. Don't guess at features, performance,"
     " users or plans, and don't compare it with other projects unless the"
-    " README does. No praise words (amazing, powerful, blazing, exciting)."
-    " No headings, lists or links, and don't open with the project's name"
+    " README does. Don't give the project's stars, forks, age or license: a"
+    " line under your text lists them. No praise words (amazing, powerful,"
+    " blazing, exciting). No headings, lists or links, and don't open with the project's name"
     " as a title. Code names in `backticks`. Separate the paragraphs with a"
     " blank line."
 )
@@ -427,10 +428,49 @@ def write_spotlight(user: String) raises -> Written:
     return out^
 
 
-def spotlight_markdown(repo: String, stars: Int64, text: String) -> String:
-    """The section: a heading naming the library, the text, and links."""
-    return String(
-        "## Spotlight: ", repo, "\n\n", text.strip(), "\n\n",
-        "[", repo, " on GitHub](https://github.com/", repo, ") · [on Mojourney](",
-        SITE, "/repos/", repo, ") · ", stars, " stars\n",
+def _count(n: Int64, one: String) -> String:
+    """`1 star`, `2 stars`."""
+    return String(n, " ", one, "" if n == 1 else "s")
+
+
+def age_words(created: Int64, at: Int64) -> String:
+    """How old a repository created at `created` is at `at` (both in
+    microseconds), in whole calendar months under two years and whole years
+    from then on: `10 months old`."""
+    var a = _iso_date(created)
+    var b = _iso_date(at)
+    var months: Int
+    try:
+        months = (
+            (Int(String(b[byte=0:4])) - Int(String(a[byte=0:4]))) * 12
+            + Int(String(b[byte=5:7])) - Int(String(a[byte=5:7]))
+        )
+    except:
+        return String()
+    if b[byte=8:10] < a[byte=8:10]:
+        months -= 1
+    if months < 1:
+        return String("less than a month old")
+    if months < 24:
+        return String(_count(Int64(months), "month"), " old")
+    return String(_count(Int64(months // 12), "year"), " old")
+
+
+def spotlight_markdown(l: Library, at: Int64, text: String) -> String:
+    """The section: a heading naming the library, the text, and a line with
+    its links, stars, forks, age at `at` (microseconds) and license, from the
+    census rather than the model. The age and the license are left out when
+    the census doesn't have them."""
+    var out = String(
+        "## Spotlight: ", l.repo, "\n\n", text.strip(), "\n\n",
+        "[", l.repo, " on GitHub](https://github.com/", l.repo, ") · [on Mojourney](",
+        SITE, "/repos/", l.repo, ") · ", _count(l.stars, "star"), " · ", _count(l.forks, "fork"),
     )
+    if l.created_at > 0:
+        var age = age_words(l.created_at, at)
+        if age:
+            out += String(" · ", age)
+    if l.license and l.license != "NOASSERTION":
+        out += String(" · ", l.license)
+    out += "\n"
+    return out^
