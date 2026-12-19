@@ -77,6 +77,8 @@ def _router() raises -> Router:
     c.ready = True
     c.libs.append(_lib("acme/json", 42))
     c.libs.append(_lib("acme/http", 7))
+    c.libs.append(_lib("acme/deleted", 3))
+    c.libs[2].state = "gone"
     var p = unsafe_alloc[Swap[Cache]](1)
     p.unsafe_write(Swap[Cache](c^))
     var pc = unsafe_alloc[Swap[CheckRun]](1)
@@ -212,6 +214,17 @@ def test_save_and_order() raises:
     resp = r.serve(_req("GET", "/editor/spotlight/acme/http", cookie=ck))
     assert_true("Drafting with GLM 5.3" in _body(resp))
     assert_equal(resp.headers.get("Refresh"), "5")
+
+
+def test_add_completes() raises:
+    var r = _router()
+    var ck = _login(r)
+    var page = _body(r.serve(_req("GET", "/editor/spotlights", cookie=ck)))
+    assert_true("<input name=repo list=libraries " in page)
+    # Every library the cache has, in its order; not one GitHub no longer has.
+    assert_true(
+        "<datalist id=libraries><option value='acme/json'><option value='acme/http'></datalist>" in page
+    )
 
 
 def test_logout() raises:

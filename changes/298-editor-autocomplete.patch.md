@@ -1,0 +1,1 @@
+- **Spotlight editor**: "Add a library" completes the name from the census's libraries as you type. (#298)
