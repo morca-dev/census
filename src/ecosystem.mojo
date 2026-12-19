@@ -7,7 +7,8 @@ current names (`model.libraries`), incidental Mojo repos left out
 (`incidental.is_incidental`), stars and pushes from mojo.activity, releases
 from mojo.releases (GH Archive's ReleaseEvents, not every git tag) and Mojo
 version moves from mojo.migrations. Nothing here is written by a model:
-each line is a number or a repository's own description.
+each line is a number or a repository's own words: its description on
+GitHub, or without one the first sentence of its README (`described`).
 
 Kinds of `EcoFact`:
 - `total`: `text` names the number (`new`, `active`, `releases`, `stars`,
@@ -30,6 +31,7 @@ from model import libraries, migrations, releases_all
 from overview import Builder
 from incidental import is_incidental
 from lake import try_load
+from readme import readme, readme_summary
 from cols import col, i32_at, i64_at, str_at
 from versions import compare_versions
 
@@ -122,6 +124,21 @@ def _clean(s: String) -> String:
     return out^
 
 
+def described(repo: String, description: String) -> String:
+    """What a library says it is, for its line in a list: its description,
+    or, when GitHub has none, its README's first sentence; "" when it has
+    neither or the README can't be read, which is no reason to fail the
+    week."""
+    var d = _clean(description)
+    if d:
+        return d^
+    try:
+        return _clean(readme_summary(readme(repo)))
+    except e:
+        print("ecosystem: the README of", repo, "didn't read:", e)
+        return String()
+
+
 def _order(values: List[Int64], names: List[String]) -> List[Int]:
     """Indexes of `values`, largest first; ties by name."""
     var idx = List[Int]()
@@ -176,7 +193,7 @@ def week_facts(start: Int64) raises -> List[EcoFact]:
     for k in range(min(len(order), NEW_SHOWN)):
         ref l = libs[lib_at[new_names[order[k]]]]
         out.append(EcoFact(
-            "new", k, l.repo, l.stars, l.stars, _clean(l.description), String(),
+            "new", k, l.repo, l.stars, l.stars, described(l.repo, l.description), String(),
             String(SITE, "/repos/", l.repo),
         ))
 
@@ -208,7 +225,7 @@ def week_facts(start: Int64) raises -> List[EcoFact]:
         var i = order[k]
         ref l = libs[lib_at[rise_names[i]]]
         out.append(EcoFact(
-            "rising", k, l.repo, rise_gain[i], l.stars, _clean(l.description), String(),
+            "rising", k, l.repo, rise_gain[i], l.stars, described(l.repo, l.description), String(),
             String(SITE, "/repos/", l.repo),
         ))
 

@@ -16,7 +16,6 @@ and its README. The model is told to use only that material.
 from cols import col, i64_at, str_at
 from draft import MODEL, ask_body
 from ecosystem import _week_activity
-from fetch import raw_file
 from incidental import is_incidental
 from jscan import Range, field, micros_to_iso, text
 from lake import json_quote, try_load
@@ -29,7 +28,6 @@ comptime MIN_COMMITS = 3
 comptime MIN_STARS = 5
 comptime COMMITS_CAP = 30
 comptime SUBJECTS_SHOWN = 40
-comptime README_BYTES = 8000
 comptime MIN_WORDS = 40
 comptime MAX_WORDS = 250
 comptime MAX_TOKENS = 16000
@@ -283,27 +281,6 @@ def _newest(subjects: List[String], at: List[Int64]) -> List[String]:
         if len(out) >= SUBJECTS_SHOWN:
             break
     return out^
-
-
-def readme(repo: String) raises -> String:
-    """The start of the repository's README from its default branch, at
-    most `README_BYTES` (cut at a line), or "" without one."""
-    var body = String()
-    for name in ["README.md", "readme.md", "Readme.md", "README.markdown", "README"]:
-        body = raw_file(repo, "HEAD", name)
-        if body:
-            break
-    if body.byte_length() <= README_BYTES:
-        return body^
-    var b = body.as_bytes()
-    var cut = README_BYTES
-    while cut > 0 and b[cut] != 0x0A:
-        cut -= 1
-    if cut == 0:
-        cut = README_BYTES
-        while cut > 0 and (b[cut] & 0xC0) == 0x80:
-            cut -= 1
-    return String(StringSpan(unsafe_from_utf8=Span(b)[0:cut]), "\n[…]")
 
 
 def _iso_date(micros: Int64) -> String:
