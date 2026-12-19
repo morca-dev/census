@@ -39,8 +39,9 @@ from fetch import morca_ui
 from issue import markdown_html
 from jscan import Range, field, micros_to_iso, text
 from lake import json_quote, try_load
+from model import gone_from_github
 from search import url_decode
-from spotlight import WeekData, clean_text, material, readme, spotlight_markdown, words, write_spotlight
+from spotlight import WeekData, clean_text, is_used, material, readme, spotlight_markdown, words, write_spotlight
 from spotlight_queue import Queued, load, load_all, queue_root, remove, save, valid_repo
 from swap import Swap
 
@@ -287,6 +288,22 @@ def login_page(goto: String, error: String = "") raises -> Response:
     return _no_store(resp^)
 
 
+def library_options(c: Cache, past: List[Past]) raises -> String:
+    """The `<datalist>` that completes "Add a library": the census's
+    libraries in the cache's order (most Mojo first), without those
+    already spotlighted or gone from GitHub."""
+    var used = Dict[String, Bool]()
+    for ref p in past:
+        used[p.repo.lower()] = True
+    var h = String("<datalist id=libraries>")
+    for ref l in c.libs:
+        if gone_from_github(l.state) or is_used(l, used):
+            continue
+        h += String("<option value='", html_escape(l.repo), "'>")
+    h += "</datalist>"
+    return h^
+
+
 def queue_page(req: Request, c: Cache, e: Editor) raises -> Response:
     var root = queue_root()
     var queue = load_all(root)
@@ -330,8 +347,12 @@ def queue_page(req: Request, c: Cache, e: Editor) raises -> Response:
     h += "</form>"
     h += (
         "<h2>Add a library</h2><form method=get action='/editor/spotlight'><div class=row>"
-        "<input name=repo placeholder='owner/name' required pattern='[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'>"
+        "<input name=repo list=libraries size=40 autocomplete=off aria-label='Library' placeholder='owner/name' required"
+        " pattern='[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'>"
         "<button type=submit>Open</button></div></form>"
+    )
+    h += library_options(c, past)
+    h += (
         "<p class=note>Or use the Spotlight link on a library's page.</p>"
     )
     h += "<h2>Past spotlights</h2><table><tr><th>Week</th><th>Library</th><th>From</th></tr>"
@@ -344,7 +365,6 @@ def queue_page(req: Request, c: Cache, e: Editor) raises -> Response:
     if len(past) == 0:
         h += "<tr><td colspan=3 class=note>None yet.</td></tr>"
     h += "</table></div>"
-    _ = c.ready
     return _no_store(_page("Spotlight queue", h^, "weekly"))
 
 
