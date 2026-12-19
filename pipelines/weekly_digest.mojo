@@ -377,7 +377,7 @@ def spotlight(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Seq[ModularWeek]:
             b.add_null(c[8])
             b.add_null(c[9])
             b.add_str(c[10], text)
-            b.add_str(c[11], spotlight_markdown(best.repo, best.stars, text))
+            b.add_str(c[11], spotlight_markdown(d.libs[d.lib_at[best.repo]], now() * 1_000_000, text))
             b.add_null(c[12])
             b.add_int(c[13], 0)
             b.add_int(c[14], 0)
@@ -399,7 +399,7 @@ def spotlight(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Seq[ModularWeek]:
         var got = write_spotlight(user)
         var md = String()
         if got.text:
-            md = spotlight_markdown(best.repo, best.stars, got.text)
+            md = spotlight_markdown(d.libs[d.lib_at[best.repo]], now() * 1_000_000, got.text)
             used[best.repo.lower()] = True
             ctx.log(String(
                 w.week, ": spotlight on ", best.repo, " (score ", best.score, ": ",

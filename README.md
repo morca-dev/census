@@ -420,9 +420,10 @@ or so, from its last seven days and README), edit it, and save it to the
 queue with a priority; the queue page orders the entries and changes their
 priorities. Each Monday's run takes the queued entry with the highest
 priority (equal ones, the one saved first) whose library hasn't been a
-spotlight, and uses its text as saved; priority 0 parks an entry. With
-nothing left in the queue the run picks and writes one itself. The queue is
-one JSON file per library beside the warehouse
+spotlight, and uses its text as saved; priority 0 parks an entry. The line
+under the text (links, stars, forks, age, license) is added from the census,
+so leave those out of it. With nothing left in the queue the run picks and
+writes one itself. The queue is one JSON file per library beside the warehouse
 (`s3://<bucket>/editor/spotlights/`, `src/spotlight_queue.mojo`).
 
 By hand, weekly_digest drafts one or more weeks. It needs a Modular Cloud API key (console.modular.com); the clone of modular/modular (about

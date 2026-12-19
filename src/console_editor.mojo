@@ -238,11 +238,12 @@ def _library(c: Cache, repo: String) -> String:
     return String()
 
 
-def _stars(c: Cache, repo: String) -> Int64:
+def _section(c: Cache, repo: String, text: String) raises -> String:
+    """`repo`'s section as the weekly run would write it now."""
     for ref l in c.libs:
         if l.repo == repo:
-            return l.stars
-    return 0
+            return spotlight_markdown(l, now() * 1_000_000, clean_text(text))
+    return String()
 
 
 def _head(title: String, e: Editor) -> String:
@@ -328,7 +329,7 @@ def queue_page(req: Request, c: Cache, e: Editor) raises -> Response:
         "<p class=note>Higher priority goes first; equal ones, the one saved first. Priority 0 parks an"
         " entry: kept, never taken. A library is spotlighted once.</p>"
     )
-    h += "<form method=post action='/editor/spotlights'><table><tr><th>Priority</th><th>Library</th><th>Words</th><th>Saved</th><th>Status</th></tr>"
+    h += "<form method=post action='/editor/spotlights'><table><tr><th>Priority</th><th>Library</th><th>Words</th><th>Saved</th><th>Status</th><th></th></tr>"
     for ref q in queue:
         var w = used_week(past, q.repo)
         var status = String("Spotlighted in ", w) if w else (
@@ -338,10 +339,11 @@ def queue_page(req: Request, c: Cache, e: Editor) raises -> Response:
             "<tr><td><input type=number name='p:", html_escape(q.repo), "' value='", q.priority,
             "' step=1></td><td><a href='/editor/spotlight/", html_escape(q.repo), "'>", html_escape(q.repo),
             "</a></td><td>", words(q.text), "</td><td>", html_escape(q.saved_by), ", ", _day(q.saved_at),
-            "</td><td>", status, "</td></tr>",
+            "</td><td>", status, "</td><td><a href='/editor/spotlight/", html_escape(q.repo),
+            "' aria-label='Edit ", html_escape(q.repo), "'>Edit</a></td></tr>",
         )
     if len(queue) == 0:
-        h += "<tr><td colspan=5 class=note>The queue is empty.</td></tr>"
+        h += "<tr><td colspan=6 class=note>The queue is empty.</td></tr>"
     h += "</table>"
     if len(queue) > 0:
         h += "<div class=row><button type=submit>Save priorities</button></div>"
@@ -434,7 +436,7 @@ def edit_page(req: Request, c: Cache, e: Editor, jobs: Int) raises -> Response:
         "<form method=post action='/editor/spotlight/", repo, "'>",
         "<textarea name=text aria-label='Spotlight text'>", html_escape(text), "</textarea>",
         "<p class=note>", words(text), " words; two short paragraphs, 80 to 150 words. A blank line",
-        " separates paragraphs.</p>",
+        " separates paragraphs. The line under them (links, stars, forks, age, license) is added for you.</p>",
         "<div class=row><label>Priority <input type=number name=priority step=1 value='", priority,
         "'></label>",
         "<button type=submit name=action value=save>Save to the queue</button>",
@@ -446,7 +448,7 @@ def edit_page(req: Request, c: Cache, e: Editor, jobs: Int) raises -> Response:
     if text:
         h += String(
             "<h2>Preview</h2><div class=preview>",
-            markdown_html(spotlight_markdown(repo, _stars(c, repo), clean_text(text))), "</div>",
+            markdown_html(_section(c, repo, text)), "</div>",
         )
     h += "</div>"
     var resp = _page(String("Spotlight: ", repo), h^, "weekly")
