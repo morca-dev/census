@@ -1,0 +1,1 @@
+- **One load a night**: gharchive's fill waits until 04:00 UTC, after the 03:00 schedule, so a day is no longer loaded twice (about 12 GB a load from OpenDigger). (#305)

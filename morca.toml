@@ -28,8 +28,12 @@ fill_max_runs = 2
 # 00:00 UTC the day that just ended isn't all there: the fill's load_day
 # attempts failed until the last hour appeared (~00:09), and the failures
 # tripped the watchdog, which paused gharchive (run 5172, 2026-11-09). With
-# the lag a day fills from 02:00 UTC (morca docs/morca-toml.md#the-lag).
-fill_lag = "2h"
+# a lag of an hour or two that's over, but the lag must also end after the
+# pipeline's own schedule (03:00 UTC): a schedule runs its day whether or not a
+# fill did, so at "2h" every day was loaded twice, at 02:00 and at 03:00. At
+# 04:00 the fill finds the day done or running and skips it, and loads it only
+# if the scheduled run didn't (morca docs/morca-toml.md#the-lag).
+fill_lag = "4h"
 # DISTA_WORKER_SLOTS: dista workers in one process. GHARCHIVE_PARALLEL: hours
 # in flight at once; its default of 16 is sized for four AWS instances. Keep
 # the two equal. Before #37 an hour in flight took 2 GB or more: on the CAX21
