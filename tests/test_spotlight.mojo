@@ -12,6 +12,7 @@ from spotlight_queue import Queued, decode, encode, entry_path, load, load_all, 
 from spotlight import (
     Candidate,
     WeekData,
+    age_words,
     pick_queued,
     clean_text,
     material,
@@ -82,20 +83,40 @@ def test_parse_text() raises:
 
 
 def test_section() raises:
-    var md = spotlight_markdown("acme/json", 42, "Para one.\n\nPara two.")
+    var lib = _lib("acme/json")  # created 2023-11-14
+    lib.stars = 42
+    var at = Int64(1_766_000_000) * 1_000_000  # 2025-12-17
+    var md = spotlight_markdown(lib, at, "Para one.\n\nPara two.")
     assert_equal(
         md,
         "## Spotlight: acme/json\n\nPara one.\n\nPara two.\n\n"
         "[acme/json on GitHub](https://github.com/acme/json) · "
-        "[on Mojourney](https://mojourney.dev/repos/acme/json) · 42 stars\n",
+        "[on Mojourney](https://mojourney.dev/repos/acme/json) · 42 stars · 3 forks · 2 years old · MIT\n",
     )
     var body = issue_markdown("intro\n\n## Mojo\n", "## Around\n", md)
     assert_true(body.startswith("intro\n\n## Mojo\n\n## Spotlight: acme/json\n"))
-    assert_true(body.endswith("42 stars\n\n## Around\n"))
+    assert_true(body.endswith("2 years old · MIT\n\n## Around\n"))
     var html = markdown_html(body)
     assert_true("<h2>Spotlight: acme/json</h2>" in html)
     assert_true("<p>Para one.</p>\n<p>Para two.</p>" in html)
     assert_true('<a href="https://github.com/acme/json">acme/json on GitHub</a>' in html)
+    # What the census doesn't have is left out, and one is singular.
+    lib.stars = 1
+    lib.forks = 1
+    lib.created_at = 0
+    lib.license = ""
+    assert_true(spotlight_markdown(lib, at, "Text.").endswith(") · 1 star · 1 fork\n"))
+
+
+def test_age_words() raises:
+    var feb20 = Int64(1_771_561_128) * 1_000_000  # 2026-02-20
+    var day = Int64(86_400) * 1_000_000
+    assert_equal(age_words(feb20, feb20 + 5 * day), "less than a month old")
+    assert_equal(age_words(feb20, feb20 + 28 * day), "1 month old")  # Mar 20
+    assert_equal(age_words(feb20, feb20 + 302 * day), "9 months old")  # Dec 19
+    assert_equal(age_words(feb20, feb20 + 303 * day), "10 months old")  # Dec 20
+    assert_equal(age_words(feb20, feb20 + 729 * day), "23 months old")
+    assert_equal(age_words(feb20, feb20 + 730 * day), "2 years old")
 
 
 def _lib(repo: String, aliases: List[String] = List[String]()) -> Library:
