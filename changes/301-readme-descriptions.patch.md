@@ -1,0 +1,1 @@
+- **Weekly issue**: a new or rising library without a description on GitHub is listed with the first sentence of its README. (#301)

@@ -37,7 +37,8 @@ earlier run of that week wrote.
 `ecosystem_week` runs once per week, after it (`ecosystem.week_facts`):
 libraries whose first Mojo commit is in the week, the ones that gained the most stars, the
 releases published and the Mojo versions repositories moved to, incidental
-Mojo repos left out, as the console counts them. A week's rows replace the
+Mojo repos left out, as the console counts them. A library without a
+description on GitHub gets the first sentence of its README. A week's rows replace the
 ones an earlier run wrote.
 
 `spotlight` runs once per run, after it, over its weeks, oldest first
@@ -91,13 +92,13 @@ from draft import MODEL, draft_week, render, render_body
 from ecosystem import EcoFact, ecosystem_markdown, week_facts
 from issue import issue_markdown, issue_title, markdown_html
 from kit import broadcast_body, broadcast_id, find_subject, kit_error
+from readme import readme
 from spotlight import (
     SYSTEM as SPOTLIGHT_SYSTEM,
     candidates,
     clean_text,
     pick_queued,
     material,
-    readme,
     spotlight_markdown,
     week_data,
     words,

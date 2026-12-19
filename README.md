@@ -269,7 +269,8 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   `WEEKLY_DRAFTS_DIR` is set. `ecosystem_week` counts the week's new
   libraries, the ones that gained the most stars, the releases published and
   the Mojo versions repositories moved to (`src/ecosystem.mojo`), as the
-  console counts them, into `digest.ecosystem`; `draft_issue` puts the two
+  console counts them, a library without a description on GitHub with its
+  README's first sentence (`src/readme.mojo`), into `digest.ecosystem`; `draft_issue` puts the two
   sections together as Markdown and HTML (`src/issue.mojo`) in
   `digest.issues`. Scheduled for Mondays at 04:30 Pacific ("This Week in
   Mojo" below). `tests/test_weekdigest.mojo`, `tests/test_draft.mojo` and

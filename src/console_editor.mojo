@@ -40,8 +40,9 @@ from issue import markdown_html
 from jscan import Range, field, micros_to_iso, text
 from lake import json_quote, try_load
 from model import gone_from_github
+from readme import readme
 from search import url_decode
-from spotlight import WeekData, clean_text, is_used, material, readme, spotlight_markdown, words, write_spotlight
+from spotlight import WeekData, clean_text, is_used, material, spotlight_markdown, words, write_spotlight
 from spotlight_queue import Queued, load, load_all, queue_root, remove, save, valid_repo
 from swap import Swap
 
