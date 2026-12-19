@@ -6,7 +6,7 @@ way the ecosystem section counts them (`model.libraries`, incidental Mojo
 repos and Modular's own left out): at least `MIN_COMMITS` commits in the
 week and `MIN_STARS` stars, a description, not archived. The score is the
 week's commits (at most `COMMITS_CAP`, so one bulk import doesn't win)
-plus twice the stars gained in the week; ties go to the one with more
+plus twice the stars gained in the week (`ecosystem.stars_gained`); ties go to the one with more
 stars. weekly_digest's spotlight step takes the best one no week has had
 (`digest.spotlights`), and GLM 5.3 writes two short paragraphs about it
 (`write_spotlight`) from the census's numbers, the week's commit subjects
@@ -15,7 +15,7 @@ and its README. The model is told to use only that material.
 
 from cols import col, i64_at, str_at
 from draft import MODEL, ask_body
-from ecosystem import _week_activity
+from ecosystem import stars_gained
 from incidental import is_incidental
 from jscan import Range, field, micros_to_iso, text
 from lake import json_quote, try_load
@@ -163,12 +163,9 @@ struct WeekData(Movable):
                         self.subject_at[cur] = List[Int64]()
                     self.subjects[cur].append(str_at(bt.column(c_subject), r))
                     self.subject_at[cur].append(at)
-        var days = Dict[Int, Bool]()
-        for e in _week_activity(first_day, first_day + 6, days).items():
-            var key = e.key.lower()
-            if key in self.name_of and e.value.stars > 0:
-                var cur = self.name_of[key]
-                self.gained[cur] = self.gained.get(cur, 0) + e.value.stars
+        var gains = stars_gained(self.libs, self.name_of, first_day)
+        if gains:
+            self.gained = gains.take()
 
     def current(self, repo: String) -> String:
         """`repo`'s current name, or "" when it isn't a library."""
