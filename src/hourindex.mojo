@@ -36,6 +36,7 @@ from lake import (
 
 comptime HOUR_MICROS: Int64 = 3_600_000_000
 """An hour in microseconds, the unit of every timestamp in the tables."""
+comptime DAY_MICROS: Int64 = 24 * HOUR_MICROS
 
 
 @fieldwise_init
@@ -91,11 +92,19 @@ struct HourIndex(Movable):
     a table carry one row for no repository (`repo` is empty) instead: a
     snapshot needs a data file, and one commit per table and hour keeps a
     retry's numbering aligned. Nothing matches that row."""
+    var file_hour: Int64
+    """The start of the archive's hour, for an archive whose files have
+    events of earlier days (OpenDigger's: GitHub's feed gives many events
+    hours late, some years late); else 0. Such an event is counted in this
+    hour, when the archive got it, not in its own: the day's files are
+    loaded, counted by mojo_activity and replaced as one day, so one counted
+    in a day already done would be missed, or counted twice on a rerun."""
 
     def __init__(out self, marker: Int64 = 0):
         """`marker` of 0 writes no marker rows (gharchive's hour tasks, which
         leave a day's empty tables to `write_marker`)."""
         self.marker = marker
+        self.file_hour = 0
         self.found = Dict[String, Candidate]()
         self.at = Dict[String, Int]()
         self.cells = List[Cell]()
@@ -107,11 +116,14 @@ struct HourIndex(Movable):
         type: String,
         repo: String,
         actor: String,
-        at: Int64,
+        created_at: Int64,
         payload: Span[UInt8, _],
     ) raises:
         """Counts one event and notes the candidates it points at."""
         self.events += 1
+        var at = created_at
+        if self.file_hour > 0 and at // DAY_MICROS != self.file_hour // DAY_MICROS:
+            at = self.file_hour
         scan_event(self.found, type, repo, at, payload)
         var hour = at - at % HOUR_MICROS
         # One cell per (repository, actor, hour), which is the grain of

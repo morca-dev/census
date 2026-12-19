@@ -4,7 +4,7 @@
 
 from std.testing import TestSuite, assert_equal, assert_false, assert_true
 
-from ecosystem import EcoFact, ecosystem_markdown
+from ecosystem import EcoFact, StarCount, ecosystem_markdown, week_gains
 from issue import inline_html, issue_markdown, issue_title, markdown_html
 
 
@@ -29,9 +29,7 @@ def _facts() -> List[EcoFact]:
         _f("version", 0, "", 7, 0, "26.1"),
         _f("total", 0, "", 3, 0, "new"),
         _f("total", 1, "", 25, 0, "active"),
-        _f("total", 2, "", 2, 0, "releases"),
-        _f("total", 3, "", 1, 0, "stars"),
-        _f("total", 4, "", 7, 0, "activity_days"),
+        _f("total", 2, "", 1, 0, "stars"),
     ]
 
 
@@ -39,7 +37,7 @@ def test_ecosystem_markdown() raises:
     var md = ecosystem_markdown(_facts())
     assert_true(md.startswith("## Around the ecosystem\n\n"))
     assert_true(
-        "3 new Mojo libraries this week, 25 repos with pushes, 2 releases and 1 new star." in md, md
+        "3 new Mojo libraries this week, 25 repos with commits and 1 new star." in md, md
     )
     assert_true(
         "- [acme/toml](https://mojourney.dev/repos/acme/toml): A TOML reader\n"
@@ -66,29 +64,63 @@ def test_ecosystem_quiet_week() raises:
     var facts: List[EcoFact] = [
         _f("total", 0, "", 0, 0, "new"),
         _f("total", 1, "", 1, 0, "active"),
-        _f("total", 2, "", 0, 0, "releases"),
-        _f("total", 3, "", 0, 0, "stars"),
-        _f("total", 4, "", 7, 0, "activity_days"),
+        _f("total", 2, "", 0, 0, "stars"),
     ]
     var md = ecosystem_markdown(facts)
-    assert_true("0 new Mojo libraries this week, 1 repo with pushes, 0 releases and 0 new stars." in md, md)
+    assert_true("0 new Mojo libraries this week, 1 repo with commits and 0 new stars." in md, md)
     assert_false("###" in md, md)
 
 
-def test_ecosystem_without_activity() raises:
-    """mojo_activity behind: no zeros for pushes, stars or releases, and no
-    rising or release list, but the new libraries and versions stay."""
-    var facts = _facts()
-    for ref f in facts:
-        if f.text == "activity_days":
-            f.value = 0
+def test_ecosystem_without_stars() raises:
+    """No star counts for the week: nothing said of stars, not zero."""
+    var facts = List[EcoFact]()
+    for ref f in _facts():
+        if f.text != "stars" and f.kind != "rising":
+            facts.append(f.copy())
     var md = ecosystem_markdown(facts)
-    assert_true("public GitHub repos: 3 new Mojo libraries this week.\n" in md, md)
-    assert_false("pushes" in md, md)
-    assert_false("### Rising" in md, md)
-    assert_false("### Releases" in md, md)
+    assert_true("public GitHub repos: 3 new Mojo libraries this week and 25 repos with commits.\n" in md, md)
+    assert_false("star" in md, md)
     assert_true("### New libraries" in md, md)
+    assert_true("### Releases" in md, md)
     assert_true("### Mojo versions" in md, md)
+
+
+def test_week_gains() raises:
+    var mon = 20_794  # a Monday
+    var counts: List[StarCount] = [
+        # Out of order; the week's first and last counts are what matters.
+        StarCount("a/steady", mon + 7, 112), StarCount("a/steady", mon, 100),
+        StarCount("a/steady", mon - 1, 90), StarCount("a/steady", mon + 3, 130),
+        StarCount("a/steady", mon + 8, 500),  # next week's
+        StarCount("a/lost", mon, 10), StarCount("a/lost", mon + 7, 8),
+        StarCount("a/same", mon, 10), StarCount("a/same", mon + 7, 10),
+        StarCount("a/created", mon + 2, 3), StarCount("a/created", mon + 7, 5),
+        StarCount("a/found", mon + 2, 40), StarCount("a/found", mon + 7, 41),
+        StarCount("a/gone", mon, 7),
+        StarCount("a/monday-missed", mon - 2, 1), StarCount("a/monday-missed", mon + 6, 4),
+        StarCount("a/too-old", mon - 4, 1), StarCount("a/too-old", mon + 7, 9),
+    ]
+    var created: Dict[String, Int] = {"a/created": mon + 1, "a/found": 18_000}
+    var g = week_gains(counts, created, mon).value().copy()
+    assert_equal(g["a/steady"], 12)
+    assert_equal(g["a/created"], 5)  # it started the week with none
+    assert_equal(g["a/found"], 1)  # its earlier stars aren't the week's
+    assert_equal(g["a/monday-missed"], 3)
+    for none in ["a/lost", "a/same", "a/gone", "a/too-old"]:
+        assert_false(String(none) in g, String(none))
+    assert_equal(len(g), 4)
+
+
+def test_week_gains_needs_the_whole_week() raises:
+    var mon = 20_794
+    var none = Dict[String, Int]()
+    assert_false(Bool(week_gains(List[StarCount](), none, mon)))
+    # mojo_stats stopped on Wednesday.
+    assert_false(Bool(week_gains([StarCount("a/b", mon, 1), StarCount("a/b", mon + 2, 9)], none, mon)))
+    # No count from before the week.
+    assert_false(Bool(week_gains([StarCount("a/b", mon + 1, 1), StarCount("a/b", mon + 7, 9)], none, mon)))
+    # Sunday's will do when the next Monday's isn't there.
+    assert_equal(week_gains([StarCount("a/b", mon, 1), StarCount("a/b", mon + 6, 9)], none, mon).value()["a/b"], 8)
 
 
 def test_issue_title() raises:

@@ -192,6 +192,7 @@ def test_save_and_order() raises:
     assert_true("Queued with priority 2, saved by marius" in page)
     assert_true("First para &lt;b&gt;." in page)  # escaped in the textarea and the preview
     assert_true("<h2>Spotlight: acme/json</h2>" in page)
+    assert_true(" · 42 stars · 3 forks · " in page)  # the preview's line of facts
     # A second entry, then priorities from the queue page.
     _ = r.serve(_req("POST", "/editor/spotlight/acme/http", "action=save&priority=1&text=HTTP+text.", ck, ORIGIN))
     assert_equal(load_all(queue_root())[0].repo, "acme/json")
@@ -204,6 +205,7 @@ def test_save_and_order() raises:
     page = _body(r.serve(_req("GET", "/editor/spotlights?saved=1", cookie=ck)))
     assert_true("The next weekly run takes <a href='/editor/spotlight/acme/http'>" in page)
     assert_true("Parked" in page)
+    assert_true("<a href='/editor/spotlight/acme/json' aria-label='Edit acme/json'>Edit</a>" in page)
     # Remove.
     _ = r.serve(_req("POST", "/editor/spotlight/acme/http", "action=remove", ck, ORIGIN))
     assert_false(load(queue_root(), "acme/http"))

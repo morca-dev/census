@@ -267,9 +267,12 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   are made from the ids. The prompt, the answer and the Markdown go to
   `digest.drafts`, and the Markdown to `weekly/<week>.md` when
   `WEEKLY_DRAFTS_DIR` is set. `ecosystem_week` counts the week's new
-  libraries, the ones that gained the most stars, the releases published and
+  libraries, the ones with commits (`mojo.commits`), the stars gained and the
+  libraries that gained the most (`mojo.repo_stats`' daily counts, Monday to
+  Monday), the releases GH Archive has (listed, not counted: it has few) and
   the Mojo versions repositories moved to (`src/ecosystem.mojo`), as the
-  console counts them, into `digest.ecosystem`; `draft_issue` puts the two
+  console counts them, a library without a description on GitHub with its
+  README's first sentence (`src/readme.mojo`), into `digest.ecosystem`; `draft_issue` puts the two
   sections together as Markdown and HTML (`src/issue.mojo`) in
   `digest.issues`. Scheduled for Mondays at 04:30 Pacific ("This Week in
   Mojo" below). `tests/test_weekdigest.mojo`, `tests/test_draft.mojo` and
@@ -417,9 +420,10 @@ or so, from its last seven days and README), edit it, and save it to the
 queue with a priority; the queue page orders the entries and changes their
 priorities. Each Monday's run takes the queued entry with the highest
 priority (equal ones, the one saved first) whose library hasn't been a
-spotlight, and uses its text as saved; priority 0 parks an entry. With
-nothing left in the queue the run picks and writes one itself. The queue is
-one JSON file per library beside the warehouse
+spotlight, and uses its text as saved; priority 0 parks an entry. The line
+under the text (links, stars, forks, age, license) is added from the census,
+so leave those out of it. With nothing left in the queue the run picks and
+writes one itself. The queue is one JSON file per library beside the warehouse
 (`s3://<bucket>/editor/spotlights/`, `src/spotlight_queue.mojo`).
 
 By hand, weekly_digest drafts one or more weeks. It needs a Modular Cloud API key (console.modular.com); the clone of modular/modular (about
@@ -460,6 +464,7 @@ all in the environment (morca.toml's `env`):
 | `GHARCHIVE_TIMEOUT_SECONDS` | 900 | an hour's download, every try and wait included (not the time the decoder holds it back) |
 | `GHARCHIVE_RETRIES` | 4 | retries after the first try |
 | `GHARCHIVE_MISSING_AFTER_HOURS` | 48 | a 404 for an hour that ended longer ago than this is a gap GH Archive will never fill: with `GHARCHIVE_EVENTS=off` the day is loaded without it (#77) |
+| `GHARCHIVE_OPENDIGGER_FROM` | unset | the first day (`YYYY-MM-DD`) read from OpenDigger's archive instead of GH Archive; needs `GHARCHIVE_EVENTS=off` |
 | `GIT_TIMEOUT_SECONDS` | 600 | one clone (or a blobless clone's `git show`): its process group is killed after it |
 | `GIT_RETRIES` | 3 | retries of a clone after the first try |
 | `GIT_LOW_SPEED_LIMIT`, `GIT_LOW_SPEED_SECONDS` | 1000, 60 | git's own stall detector (`http.lowSpeedLimit`, `http.lowSpeedTime`): under 1000 B/s for 60 s aborts the transfer |

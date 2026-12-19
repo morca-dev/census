@@ -35,9 +35,12 @@ gained and lost; one only wrapped differently is none). A week's rows replace th
 earlier run of that week wrote.
 
 `ecosystem_week` runs once per week, after it (`ecosystem.week_facts`):
-libraries whose first Mojo commit is in the week, the ones that gained the most stars, the
-releases published and the Mojo versions repositories moved to, incidental
-Mojo repos left out, as the console counts them. A week's rows replace the
+libraries whose first Mojo commit is in the week, how many had commits
+(mojo.commits), the stars gained and the libraries that gained the most
+(the daily counts in mojo.repo_stats, Monday to Monday), the releases
+GH Archive has, listed but not counted, and the Mojo versions repositories moved to, incidental
+Mojo repos left out, as the console counts them. A library without a
+description on GitHub gets the first sentence of its README. A week's rows replace the
 ones an earlier run wrote.
 
 `spotlight` runs once per run, after it, over its weeks, oldest first
@@ -91,13 +94,13 @@ from draft import MODEL, draft_week, render, render_body
 from ecosystem import EcoFact, ecosystem_markdown, week_facts
 from issue import issue_markdown, issue_title, markdown_html
 from kit import broadcast_body, broadcast_id, find_subject, kit_error
+from readme import readme
 from spotlight import (
     SYSTEM as SPOTLIGHT_SYSTEM,
     candidates,
     clean_text,
     pick_queued,
     material,
-    readme,
     spotlight_markdown,
     week_data,
     words,
@@ -105,7 +108,6 @@ from spotlight import (
 )
 from spotlight_queue import Queued, load_all, queue_root
 from lake import (
-    ACTIVITY,
     COMMITS,
     DIGEST_BROADCASTS,
     DIGEST_DRAFTS,
@@ -375,7 +377,7 @@ def spotlight(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Seq[ModularWeek]:
             b.add_null(c[8])
             b.add_null(c[9])
             b.add_str(c[10], text)
-            b.add_str(c[11], spotlight_markdown(best.repo, best.stars, text))
+            b.add_str(c[11], spotlight_markdown(d.libs[d.lib_at[best.repo]], now() * 1_000_000, text))
             b.add_null(c[12])
             b.add_int(c[13], 0)
             b.add_int(c[14], 0)
@@ -397,7 +399,7 @@ def spotlight(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Seq[ModularWeek]:
         var got = write_spotlight(user)
         var md = String()
         if got.text:
-            md = spotlight_markdown(best.repo, best.stars, got.text)
+            md = spotlight_markdown(d.libs[d.lib_at[best.repo]], now() * 1_000_000, got.text)
             used[best.repo.lower()] = True
             ctx.log(String(
                 w.week, ": spotlight on ", best.repo, " (score ", best.score, ": ",
@@ -676,7 +678,7 @@ comptime EcosystemWeekStep = Step[
     Mapped,
     after=ModularWeekStep,
     retries=1,
-    reads=[REPOS, COMMITS, REPO_STATS, ACTIVITY, RELEASES, MIGRATIONS],
+    reads=[REPOS, COMMITS, REPO_STATS, RELEASES, MIGRATIONS],
     replaces=[DIGEST_ECOSYSTEM],
 ]
 # `Gather`: once per run, so the run's weeks take their spotlights in
@@ -691,7 +693,7 @@ comptime SpotlightStep = Step[
     Gather,
     after=EcosystemWeekStep,
     retries=1,
-    reads=[REPOS, COMMITS, REPO_STATS, ACTIVITY, RELEASES, MIGRATIONS, DIGEST_SPOTLIGHTS],
+    reads=[REPOS, COMMITS, REPO_STATS, RELEASES, MIGRATIONS, DIGEST_SPOTLIGHTS],
     writes=[DIGEST_SPOTLIGHTS],
 ]
 # `Gather` after `Gather`: once per run, with every week's `ModularWeek`. It reads the

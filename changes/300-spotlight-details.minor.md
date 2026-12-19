@@ -1,0 +1,2 @@
+- **Spotlight details**: the line under a spotlight now also gives the library's forks, age and license, beside its links and stars. (#300)
+- **Spotlight queue**: each entry has an Edit link. (#300)
