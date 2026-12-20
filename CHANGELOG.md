@@ -3,6 +3,33 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.40.2 - 2026-12-20
+
+- **Cheaper table scans**: reads from object storage keep their connections open and spread over them, so a scan of many small files takes less time and CPU. (#309)
+
+## 1.40.1 - 2026-12-20
+
+- **One load a night**: gharchive's fill waits until 04:00 UTC, after the 03:00 schedule, so a day is no longer loaded twice (about 12 GB a load from OpenDigger). (#305)
+
+## 1.40.0 - 2026-12-20
+
+- **Mojo 1.3.0**: the census and every library it uses move from a nightly build of Mojo to the 1.3.0 release, and its HTTP library flare to upstream's 0.14.0. (#306)
+
+## 1.39.0 - 2026-12-19
+
+- **Spotlight editor**: "Add a library" completes the name from the census's libraries as you type. (#298)
+
+- **Shorter header**: the console's header no longer links Migrations and Live; both pages stay at their addresses. (#299)
+
+- **Spotlight details**: the line under a spotlight now also gives the library's forks, age and license, beside its links and stars. (#300)
+- **Spotlight queue**: each entry has an Edit link. (#300)
+
+- **Weekly issue**: a new or rising library without a description on GitHub is listed with the first sentence of its README. (#301)
+
+- **This Week in Mojo counts from the census's own data**: GH Archive has lost most of GitHub's events (0 of 47 known pushes of 2026-W50), so issues from now on give repos with commits, from their git history, instead of repos with pushes, and stars gained, net, from each repo's daily star count; "Rising" and the spotlight's ranking use the same stars. Releases are listed but no longer counted. The totals in published issues up to 2026-W50 are too low and stay as they were. (#302)
+
+- **Events from OpenDigger**: gharchive reads days from 2026-09-07 on from OpenDigger's archive instead of GH Archive, which now has few of GitHub's events, so activity, releases and star charts jump on the first day loaded from it. Days already loaded keep GH Archive's low counts until they are loaded again by hand. An event that arrives on a later day counts on that day. (#303)
+
 ## 1.38.1 - 2026-12-15
 
 - **Repos GitHub no longer has**: a deleted, private or blocked repo's page says "GitHub says gone" reliably and links nothing on GitHub (commits stay listed, unlinked, with the reason on hover), and the home page's tables and the repo lists mark it `gone`. (#296)

@@ -1,1 +1,0 @@
-- **Events from OpenDigger**: gharchive reads days from 2026-09-07 on from OpenDigger's archive instead of GH Archive, which now has few of GitHub's events, so activity, releases and star charts jump on the first day loaded from it. Days already loaded keep GH Archive's low counts until they are loaded again by hand. An event that arrives on a later day counts on that day. (#303)

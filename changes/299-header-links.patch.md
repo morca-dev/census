@@ -1,1 +1,0 @@
-- **Shorter header**: the console's header no longer links Migrations and Live; both pages stay at their addresses. (#299)
