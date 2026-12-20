@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.40.1 - 2026-12-20
+
+- **One load a night**: gharchive's fill waits until 04:00 UTC, after the 03:00 schedule, so a day is no longer loaded twice (about 12 GB a load from OpenDigger). (#305)
+
 ## 1.40.0 - 2026-12-20
 
 - **Mojo 1.3.0**: the census and every library it uses move from a nightly build of Mojo to the 1.3.0 release, and its HTTP library flare to upstream's 0.14.0. (#306)
