@@ -618,7 +618,9 @@ def github_graphql(body: String) raises -> Reply:
     budget of its own, not the REST API's."""
     var c = _client()
     var bytes = List[UInt8](body.as_bytes())
-    var req = Request(method="POST", url="https://api.github.com/graphql", body=bytes)
+    var req = Request(
+        method="POST", url="https://api.github.com/graphql", body=bytes^
+    )
     req.headers.set("User-Agent", USER_AGENT)
     req.headers.set("Content-Type", "application/json")
     var token = getenv("GITHUB_TOKEN")
