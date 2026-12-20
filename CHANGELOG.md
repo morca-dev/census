@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.40.2 - 2026-12-20
+
+- **Cheaper table scans**: reads from object storage keep their connections open and spread over them, so a scan of many small files takes less time and CPU. (#309)
+
 ## 1.40.1 - 2026-12-20
 
 - **One load a night**: gharchive's fill waits until 04:00 UTC, after the 03:00 schedule, so a day is no longer loaded twice (about 12 GB a load from OpenDigger). (#305)
