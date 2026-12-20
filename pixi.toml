@@ -82,7 +82,7 @@ avro-mojo = { git = "https://github.com/magmalake/avro.mojo.git", rev = "dcc171b
 roaring-mojo = { git = "https://github.com/magmalake/roaring.mojo.git", rev = "d92942f84c5d20ac599e78720400ae7b3b52e195" }
 hashes-mojo = { git = "https://github.com/magmalake/hashes.mojo.git", rev = "2dadac1f6c00136e5ef3686b1694f129df8acbe1" }
 iceberg-mojo = { git = "https://github.com/magmalake/iceberg.mojo.git", rev = "984b379c43e529c8865240ba4bb4834fba2ff78e" }
-morca-mojo = { git = "https://github.com/morca-dev/morca.git", rev = "1124c75a7200702c066ca000958338cf5b8da206" }
+morca-mojo = { git = "https://github.com/morca-dev/morca.git", rev = "5f32a28c6c05edd50fbc7516537f1a393b7a1129" }
 # mojo_embed's sentence embeddings; brings max-core (its matmul kernels).
 encoder-mojo = { git = "https://github.com/magmalake/encoder.mojo.git", rev = "35d99db56822f406ebf8a8b88d3973b44864e0a4" }
 postgresql = ">=18.4,<19"
