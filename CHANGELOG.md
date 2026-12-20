@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.40.0 - 2026-12-20
+
+- **Mojo 1.3.0**: the census and every library it uses move from a nightly build of Mojo to the 1.3.0 release, and its HTTP library flare to upstream's 0.14.0. (#306)
+
 ## 1.39.0 - 2026-12-19
 
 - **Spotlight editor**: "Add a library" completes the name from the census's libraries as you type. (#298)
