@@ -43,6 +43,8 @@ comptime DIGEST_ECOSYSTEM = "digest.ecosystem"
 comptime DIGEST_ISSUES = "digest.issues"
 comptime DIGEST_BROADCASTS = "digest.broadcasts"
 comptime DIGEST_SPOTLIGHTS = "digest.spotlights"
+comptime DIGEST_BLOG_FEEDS = "digest.blog_feeds"
+comptime DIGEST_BLOG_POSTS = "digest.blog_posts"
 
 comptime EVENTS_SCHEMA = (
     '{"schema-id":0,"type":"struct","fields":['
@@ -750,6 +752,58 @@ saved)."""
 
 def digest_spotlights_schema() raises -> Schema:
     return Schema.parse(DIGEST_SPOTLIGHTS_SCHEMA)
+
+
+comptime DIGEST_BLOG_FEEDS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"url","required":true,"type":"string"},'
+    '{"id":2,"name":"name","required":true,"type":"string"},'
+    '{"id":3,"name":"site","required":false,"type":"string"},'
+    '{"id":4,"name":"active","required":true,"type":"boolean"},'
+    '{"id":5,"name":"added_at","required":true,"type":"timestamptz"},'
+    '{"id":6,"name":"added_by","required":false,"type":"string"},'
+    '{"id":7,"name":"checked_at","required":true,"type":"timestamptz"},'
+    '{"id":8,"name":"status","required":true,"type":"string"},'
+    '{"id":9,"name":"error","required":false,"type":"string"},'
+    '{"id":10,"name":"items","required":true,"type":"long"},'
+    '{"id":11,"name":"new_posts","required":true,"type":"long"}]}'
+)
+"""The blogs This Week in Mojo follows, one row per feed, as blog_feeds
+last read them: the editor's list (`blog_list`, edited at /editor/blogs;
+`active` false while paused), and what the read found: `status` `ok`,
+`paused` (not read) or `failed` (`error` says why: an HTTP status, a
+timeout, a body that is no feed), the `items` the feed had and the
+`new_posts` it added. Rewritten whole by each run; a feed removed from the
+list is gone from it."""
+
+
+def digest_blog_feeds_schema() raises -> Schema:
+    return Schema.parse(DIGEST_BLOG_FEEDS_SCHEMA)
+
+
+comptime DIGEST_BLOG_POSTS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"link","required":true,"type":"string"},'
+    '{"id":2,"name":"feed","required":true,"type":"string"},'
+    '{"id":3,"name":"blog","required":true,"type":"string"},'
+    '{"id":4,"name":"title","required":true,"type":"string"},'
+    '{"id":5,"name":"published","required":false,"type":"timestamptz"},'
+    '{"id":6,"name":"description","required":false,"type":"string"},'
+    '{"id":7,"name":"first_seen","required":true,"type":"timestamptz"},'
+    '{"id":8,"name":"hidden","required":true,"type":"boolean"}]}'
+)
+"""The posts of the blogs This Week in Mojo follows (`blogs.Post`), one row
+per `link`, written by blog_feeds: `feed` is its feed's URL
+(`digest.blog_feeds`) and `blog` its name, `title` without the blog's name
+in front, `description` as text, `first_seen` the run that first stored it
+and `hidden` whether the editor left it out of the issue (/editor/blogs;
+the issue reads the editor's list itself, so a change made after the last
+run counts). Rewritten whole by each run: a post's first `first_seen` is
+kept, and the posts of a feed removed from the list are dropped."""
+
+
+def digest_blog_posts_schema() raises -> Schema:
+    return Schema.parse(DIGEST_BLOG_POSTS_SCHEMA)
 
 
 def measures_schema() raises -> Schema:

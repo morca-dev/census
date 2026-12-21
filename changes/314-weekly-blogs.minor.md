@@ -1,0 +1,1 @@
+- **A Blogs section in This Week in Mojo**: a new daily pipeline, blog_feeds, reads the followed blogs' feeds (Modular's and morca's to start) into the new tables `digest.blog_posts` and `digest.blog_feeds`. Each issue then lists the week's posts last, and the editor manages the feeds and hides posts at `/editor/blogs`. (#314)

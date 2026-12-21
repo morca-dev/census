@@ -46,12 +46,13 @@ def _unlisted() -> List[String]:
         "/badge/{owner}/{name}/mojo.svg",
         "/badge/{owner}/{name}/mojo.json",
         "/mcp",  # the MCP server, POST only; /llms.txt names it apart (test_mcp)
-        # The spotlight editor, behind a login (test_console_editor).
+        # The spotlight and blogs editor, behind a login (test_console_editor).
         "/editor/login",
         "/editor/logout",
         "/editor/spotlights",
         "/editor/spotlight",
         "/editor/spotlight/{owner}/{name}",
+        "/editor/blogs",
     ]
 
 
