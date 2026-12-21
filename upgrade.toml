@@ -8,6 +8,14 @@
 # newest release first.
 
 [[version]]
+version = "1.41.0"
+
+[[version.step]]
+id = "blog-feeds-first-run"
+when = "after"
+manual = "blog_feeds (new) runs daily at 04:00 Pacific; to fill digest.blog_posts before the next weekly issue: morca backfill blog_feeds <today>."
+
+[[version]]
 version = "1.28.0"
 
 [[version.step]]
