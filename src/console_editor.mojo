@@ -3,7 +3,9 @@
 `/editor/spotlight/<owner>/<name>` (one library's text: draft it with GLM
 5.3, edit it, save it to the queue with a priority). weekly_digest's
 spotlight step takes the queued entry with the highest priority
-(`spotlight_queue`).
+(`spotlight_queue`). And for its Blogs section, `/editor/blogs`: the
+feeds blog_feeds reads (add, pause, resume, remove) and the recent posts,
+each of which can be hidden from the issue (`blog_list`).
 
 Who may use them: the morca UI's users. `/editor/login` sends the name and
 password to the stack's morca UI (`/api/login`, `fetch.morca_ui`), which
@@ -44,6 +46,8 @@ from readme import readme
 from search import url_decode
 from spotlight import WeekData, clean_text, is_used, material, spotlight_markdown, words, write_spotlight
 from spotlight_queue import Queued, load, load_all, queue_root, remove, save, valid_repo
+from blog_list import load_feeds, load_hidden, save_feeds, save_hidden
+from blogs import Feed, FeedCheck, Post, feed_checks, one_line, post_rows, web_link
 from swap import Swap
 
 comptime COOKIE = "census_editor"
@@ -59,6 +63,10 @@ comptime QUEUE_POST = 4
 comptime EDIT = 5
 comptime EDIT_POST = 6
 comptime ADD = 7
+comptime BLOGS = 8
+comptime BLOGS_POST = 9
+comptime RECENT_POSTS = 60
+"""Posts listed on /editor/blogs, newest first."""
 
 comptime EDITOR_CSS = (
     "<style>.ed table{width:100%;border-collapse:collapse;margin:12px 0}"
@@ -250,7 +258,7 @@ def _head(title: String, e: Editor) -> String:
     return String(
         EDITOR_CSS,
         "<div class=ed><p class=note>Editor: ", html_escape(e.name),
-        " · <a href='/editor/spotlights'>Spotlight queue</a> · ",
+        " · <a href='/editor/spotlights'>Spotlight queue</a> · <a href='/editor/blogs'>Blogs</a> · ",
         "<form method=post action='/editor/logout' style='display:inline'>",
         "<button type=submit>Log out</button></form></p>",
         "<h1>", html_escape(title), "</h1>",
@@ -457,6 +465,179 @@ def edit_page(req: Request, c: Cache, e: Editor, jobs: Int) raises -> Response:
     return _no_store(resp^)
 
 
+# ── blogs ────────────────────────────────────────────────────────────────────
+
+
+def recent_posts(limit: Int = RECENT_POSTS) raises -> List[Post]:
+    """The newest posts of `digest.blog_posts` (by date published, else
+    first seen), at most `limit`."""
+    var out = List[Post]()
+    var t = try_load("digest", "blog_posts")
+    if not t or not t.value().metadata.has_current_snapshot:
+        return out^
+    for b in t.value().scan().to_batches():
+        for ref p in post_rows(b):
+            out.append(p.copy())
+    for i in range(1, len(out)):
+        var j = i
+        while j > 0 and _when(out[j - 1]) < _when(out[j]):
+            out.swap_elements(j - 1, j)
+            j -= 1
+    if len(out) > limit:
+        out.resize(limit, Post("", "", "", "", 0, "", 0, False))
+    return out^
+
+
+def _when(p: Post) -> Int64:
+    return p.published if p.published != 0 else p.first_seen
+
+
+def last_checks() raises -> Dict[String, FeedCheck]:
+    """Each feed's row of `digest.blog_feeds`, by URL."""
+    var out = Dict[String, FeedCheck]()
+    var t = try_load("digest", "blog_feeds")
+    if not t or not t.value().metadata.has_current_snapshot:
+        return out^
+    for b in t.value().scan().to_batches():
+        for ref k in feed_checks(b):
+            out[k.feed.url] = k.copy()
+    return out^
+
+
+def _button(action: String, url: String, label: String, field: String = "url") -> String:
+    return String(
+        "<form method=post action='/editor/blogs' style='display:inline'>",
+        "<input type=hidden name=action value='", action, "'>",
+        "<input type=hidden name=", field, " value='", html_escape(url), "'>",
+        "<button type=submit>", label, "</button></form>",
+    )
+
+
+def _date(micros: Int64) -> String:
+    if micros == 0:
+        return String("–")
+    return String(micros_to_iso(micros)[byte=0:10])
+
+
+def blogs_page(req: Request, e: Editor) raises -> Response:
+    var root = queue_root()
+    var feeds = load_feeds(root)
+    var hidden = load_hidden(root)
+    var checks = last_checks()
+    var h = _head("Blogs", e)
+    var said = req.query_param("msg")
+    if said == "added":
+        h += _msg("Feed added. Its posts appear after blog_feeds' next run (daily at 04:00 Pacific).")
+    elif said == "bad":
+        h += _msg("That isn't an http(s) feed URL, or the name is missing.")
+    elif said == "dup":
+        h += _msg("That feed is already in the list.")
+    elif said == "saved":
+        h += _msg("Saved.")
+    h += (
+        "<p class=note>The feeds blog_feeds reads every morning for the issue's Blogs section, which lists"
+        " the posts published in the week (Monday to Sunday UTC). A paused feed isn't read; its posts are"
+        " kept. A removed feed's posts leave the issue.</p>"
+    )
+    h += "<h2>Feeds</h2><table><tr><th>Blog</th><th>Feed</th><th>State</th><th>Last read</th><th></th></tr>"
+    for ref f in feeds:
+        var last = String("Not read yet")
+        if f.url in checks:
+            ref k = checks[f.url]
+            last = String(_day(k.checked_at // 1_000_000), ": ", html_escape(k.status))
+            if k.status == "ok":
+                last += String(", ", k.items, " items, ", k.new_posts, " new")
+            elif k.error:
+                last += String(" (", html_escape(k.error), ")")
+        var name = html_escape(f.name)
+        if f.site:
+            name = String("<a href='", html_escape(f.site), "' rel=noopener>", name, "</a>")
+        h += String(
+            "<tr><td>", name, "</td><td><a href='", html_escape(f.url), "' rel=noopener>",
+            html_escape(f.url), "</a></td><td>", "Active" if f.active else "Paused", "</td><td>", last,
+            "</td><td>",
+            _button("pause", f.url, "Pause") if f.active else _button("resume", f.url, "Resume"),
+            " ", _button("remove", f.url, "Remove"), "</td></tr>",
+        )
+    if len(feeds) == 0:
+        h += "<tr><td colspan=5 class=note>No feeds: the issue has no Blogs section.</td></tr>"
+    h += "</table>"
+    h += (
+        "<h2>Add a feed</h2><form method=post action='/editor/blogs'>"
+        "<input type=hidden name=action value=add><div class=row>"
+        "<label>Feed URL <input name=url type=url size=40 required placeholder='https://example.com/rss.xml'></label>"
+        "<label>Name <input name=name size=16 required placeholder='Modular'></label>"
+        "<label>Site <input name=site type=url size=30 placeholder='https://example.com/blog'></label>"
+        "<button type=submit>Add</button></div>"
+        "<p class=note>RSS 2.0 or Atom. Titles that start with the name and a colon (<q>Modular: </q>) lose it.</p></form>"
+    )
+    var posts = recent_posts()
+    h += String(
+        "<h2>Recent posts</h2><p class=note>The newest ", RECENT_POSTS,
+        ". A hidden post is left out of the issue, from the next one assembled.</p>",
+        "<table><tr><th>Published</th><th>Blog</th><th>Title</th><th>In the issue</th><th></th></tr>",
+    )
+    for ref p in posts:
+        var hid = p.link in hidden
+        h += String(
+            "<tr><td>", _date(p.published), "</td><td>", html_escape(p.blog), "</td><td><a href='",
+            html_escape(p.link), "' rel=noopener>", html_escape(one_line(p.title)), "</a></td><td>",
+            "Hidden" if hid else "Shown", "</td><td>",
+            _button("unhide", p.link, "Unhide", "link") if hid else _button("hide", p.link, "Hide", "link"),
+            "</td></tr>",
+        )
+    if len(posts) == 0:
+        h += "<tr><td colspan=5 class=note>None yet: blog_feeds hasn't stored any.</td></tr>"
+    h += "</table></div>"
+    return _no_store(_page("Blogs", h^, "weekly"))
+
+
+def blogs_post(req: Request, e: Editor) raises -> Response:
+    """Applies one of the page's forms and goes back to it."""
+    var root = queue_root()
+    var f = form(req)
+    var action = f.get("action", String())
+    if action == "hide" or action == "unhide":
+        var link = String(f.get("link", String()).strip())
+        if not web_link(link):
+            return _see("/editor/blogs?msg=bad")
+        var hidden = load_hidden(root)
+        if action == "hide":
+            hidden[link] = True
+        elif link in hidden:
+            _ = hidden.pop(link)
+        save_hidden(root, hidden)
+        return _see("/editor/blogs?msg=saved")
+    var url = String(f.get("url", String()).strip())
+    if not web_link(url):
+        return _see("/editor/blogs?msg=bad")
+    var feeds = load_feeds(root)
+    var at = -1
+    for k in range(len(feeds)):
+        if feeds[k].url == url:
+            at = k
+    if action == "add":
+        var name = one_line(f.get("name", String()))
+        var site = String(f.get("site", String()).strip())
+        if not name or name.byte_length() > 80 or (site and not web_link(site)):
+            return _see("/editor/blogs?msg=bad")
+        if at >= 0:
+            return _see("/editor/blogs?msg=dup")
+        feeds.append(Feed(url, name, site, True, now(), e.name))
+        save_feeds(root, feeds)
+        return _see("/editor/blogs?msg=added")
+    if at < 0:
+        return _see("/editor/blogs")
+    if action == "pause" or action == "resume":
+        feeds[at].active = action == "resume"
+    elif action == "remove":
+        _ = feeds.pop(at)
+    else:
+        return _see("/editor/blogs")
+    save_feeds(root, feeds)
+    return _see("/editor/blogs?msg=saved")
+
+
 # ── drafting off the server thread ───────────────────────────────────────────
 
 
@@ -634,6 +815,10 @@ struct EditorSite(Copyable, Handler):
             return _see(String("/editor/spotlight/", repo))
         if self.kind == EDIT:
             return edit_page(req, c, e, self.jobs)
+        if self.kind == BLOGS:
+            return blogs_page(req, e)
+        if self.kind == BLOGS_POST:
+            return blogs_post(req, e)
         return self._edit(req, c, e)
 
     def _login(self, req: Request) raises -> Response:

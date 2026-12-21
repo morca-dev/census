@@ -16,7 +16,7 @@ from console_api import index_json, overview_json, repo_json, search_json, versi
 from console_cache import Cache
 from std.memory.alloc import unsafe_alloc
 
-from console_editor import DraftJobs, ADD, EDIT, EDIT_POST, LOGIN, LOGIN_FORM, LOGOUT, QUEUE, QUEUE_POST, EditorSite
+from console_editor import DraftJobs, ADD, BLOGS, BLOGS_POST, EDIT, EDIT_POST, LOGIN, LOGIN_FORM, LOGOUT, QUEUE, QUEUE_POST, EditorSite
 from console_how import HowSite, changelog, optimizations
 from console_layout import EDGE_CACHE, _empty, _page
 from console_list import repos_page, search
@@ -191,7 +191,7 @@ def console_router(cache: Int, checks: Int, model: Int, live: Int, mcp: Int = 0,
     r.get("/robots.txt", robots)
     r.get("/ai", ai_page)
     r.get("/.well-known/mcp-registry-auth", registry_auth)
-    # The editor (console_editor): the spotlight queue, behind the morca UI's login.
+    # The editor (console_editor): the spotlight queue and the blogs, behind the morca UI's login.
     var dj = drafts
     if dj == 0:
         var p = unsafe_alloc[DraftJobs](1)
@@ -205,6 +205,8 @@ def console_router(cache: Int, checks: Int, model: Int, live: Int, mcp: Int = 0,
     r.get("/editor/spotlight", EditorSite(cache, dj, ADD))
     r.get("/editor/spotlight/:owner/:name", EditorSite(cache, dj, EDIT))
     r.post("/editor/spotlight/:owner/:name", EditorSite(cache, dj, EDIT_POST))
+    r.get("/editor/blogs", EditorSite(cache, dj, BLOGS))
+    r.post("/editor/blogs", EditorSite(cache, dj, BLOGS_POST))
     # MCP's Streamable HTTP: POST only, so a GET gets the router's 405.
     r.post("/mcp", McpSite(cache, model, mcp if mcp != 0 else new_mcp_state(String())))
     return r^

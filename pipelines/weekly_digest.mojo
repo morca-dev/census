@@ -6,8 +6,9 @@ census sees (new libraries, rising ones, releases, Mojo version moves),
 counted from its tables with no model (`digest.ecosystem`), with a
 spotlight on one community library, a different one each week: the
 editor's queued choice with the highest priority, else the most active
-library, written up by GLM 5.3 (`digest.spotlights`). The assembled
-issue goes to `digest.issues`, which the console serves at /weekly and in
+library, written up by GLM 5.3 (`digest.spotlights`), and the week's
+posts on the blogs the editor follows (`digest.blog_posts`, which
+blog_feeds fills daily). The assembled issue goes to `digest.issues`, which the console serves at /weekly and in
 /weekly/feed.xml. The newest week's issue is then made a draft broadcast
 in Kit, at most one per week (`digest.broadcasts`), so nothing is sent
 until someone sends it from Kit. Weekly
@@ -64,7 +65,11 @@ prompt, the model's answer and the Markdown are appended to
 `digest.drafts`, so a week drafted again keeps its earlier drafts. Each draft is
 also assembled with the week's ecosystem section into an issue, as
 Markdown and HTML, appended to `digest.issues`, with the week's spotlight
-between the two sections. A week without facts gets
+between the two sections and the Blogs section last: the posts of
+`digest.blog_posts` published in the week (Monday to Sunday UTC, as the
+rest), by blog in the editor's order, less those the editor hid at
+/editor/blogs (`blog_list`, read as the step runs), and none of it when
+there are none. They aren't sent to the model. A week without facts gets
 a row saying so, no file and no issue; a week whose two requests gave no
 draft fails the step.
 
@@ -107,8 +112,11 @@ from spotlight import (
     write_spotlight,
 )
 from spotlight_queue import Queued, load_all, queue_root
+from blog_list import load_feeds, load_hidden
+from blogs import Feed, Post, blogs_markdown, post_rows, week_posts
 from lake import (
     COMMITS,
+    DIGEST_BLOG_POSTS,
     DIGEST_BROADCASTS,
     DIGEST_DRAFTS,
     DIGEST_ECOSYSTEM,
@@ -122,6 +130,7 @@ from lake import (
     add_str_or_null,
     add_ts_or_null,
     digest_broadcasts_schema,
+    exists,
     digest_drafts_schema,
     digest_ecosystem_schema,
     digest_ecosystem_spec,
@@ -431,6 +440,52 @@ def spotlight(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Seq[ModularWeek]:
     return weeks.copy()
 
 
+@fieldwise_init
+struct Blogs(Movable):
+    """What the Blogs section is made from: every post, the editor's
+    feeds and hidden posts."""
+
+    var posts: List[Post]
+    var feeds: List[Feed]
+    var hidden: Dict[String, Bool]
+
+    def markdown(self, start: Int64) -> String:
+        """The week's section, "" when it has no posts."""
+        return blogs_markdown(week_posts(self.posts, start, self.feeds, self.hidden))
+
+
+def _blogs(mut ctx: Ctx) raises -> Blogs:
+    """The posts of `digest.blog_posts` and the editor's list. Without the
+    table (blog_feeds hasn't run) there are none; without the editor's
+    files, the table's own `hidden` flags count."""
+    var posts = List[Post]()
+    if exists("digest", "blog_posts"):
+        var t = table(ctx, DIGEST_BLOG_POSTS)
+        if t.metadata.has_current_snapshot:
+            for b in scan(ctx, t).to_batches():
+                for ref p in post_rows(b):
+                    posts.append(p.copy())
+    var root = queue_root()
+    var feeds: List[Feed]
+    var hidden: Dict[String, Bool]
+    try:
+        feeds = load_feeds(root)
+        hidden = load_hidden(root)
+    except e:
+        ctx.log(String("the editor's blog list (", root, "/blogs) didn't read, so the table's is used: ", e))
+        var seen = Dict[String, Bool]()
+        feeds = List[Feed]()
+        hidden = Dict[String, Bool]()
+        for ref p in posts:
+            if p.hidden:
+                hidden[p.link] = True
+            if p.feed not in seen:
+                seen[p.feed] = True
+                feeds.append(Feed(p.feed, p.blog, String(), True, 0, String()))
+    ctx.log(String(len(posts), " blog posts, ", len(feeds), " feeds, ", len(hidden), " hidden"))
+    return Blogs(posts^, feeds^, hidden^)
+
+
 def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
     """Drafts each of the run's weeks from its rows in `digest.modular` and
     appends the drafts to `digest.drafts` as one snapshot; returns how many
@@ -440,6 +495,7 @@ def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
     var facts = _facts(ctx, weeks)
     var eco = _eco_facts(ctx, weeks)
     var spots = _spotlights(ctx)
+    var blogs = _blogs(ctx)
     var bi = BatchBuilder(digest_issues_schema())
     var ci = bi.roots.copy()
     var dir = getenv("WEEKLY_DRAFTS_DIR")
@@ -473,8 +529,11 @@ def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
             markdown = render(w.week, w.start, id, draft, fs)
             var title = issue_title(w.start)
             var spot = spots[w.week][2] if w.week in spots else String()
+            var blog_md = blogs.markdown(w.start)
+            if blog_md:
+                ctx.log(String(w.week, ": a Blogs section of ", blog_md.count("\n- "), " posts"))
             var body = issue_markdown(
-                render_body(draft, fs), ecosystem_markdown(eco[w.week]), spot
+                render_body(draft, fs), ecosystem_markdown(eco[w.week]), spot, blog_md
             )
             bi.add_str(ci[0], w.week)
             bi.add_str(ci[1], id)
@@ -507,6 +566,9 @@ def draft_issue(mut ctx: Ctx, weeks: Seq[ModularWeek]) raises -> Int:
                         f.write(spot)
                         f.write("\n")
                     f.write(ecosystem_markdown(eco[w.week]))
+                    if blog_md:
+                        f.write("\n")
+                        f.write(blog_md)
                 ctx.log(String(w.week, ": wrote ", path))
         b.add_str(c[0], w.week)
         b.add_str(c[1], id)
@@ -708,7 +770,7 @@ comptime DraftIssue = Step[
     Gather,
     after=SpotlightStep,
     retries=1,
-    reads=[DIGEST_MODULAR, DIGEST_ECOSYSTEM, DIGEST_SPOTLIGHTS],
+    reads=[DIGEST_MODULAR, DIGEST_ECOSYSTEM, DIGEST_SPOTLIGHTS, DIGEST_BLOG_POSTS],
     writes=[DIGEST_DRAFTS, DIGEST_ISSUES],
 ]
 # `Gather` after `Gather`: once per run, after the issues are written; it

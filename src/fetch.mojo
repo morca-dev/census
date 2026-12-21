@@ -1,6 +1,6 @@
 """HTTP: GH Archive files, GitHub's REST API and raw files, whether a
-package is on anaconda.org (`head_status`), and Modular Cloud's
-OpenAI-compatible inference API (`modular_chat`).
+package is on anaconda.org (`head_status`), blogs' feeds (`get_page`), and
+Modular Cloud's OpenAI-compatible inference API (`modular_chat`).
 
 Uses flare's blocking `HttpClient`, with a read timeout as well as the
 connect timeout: without one a stalled connection blocks a read forever
@@ -698,6 +698,18 @@ def morca_ui(method: String, path: String, body: String = "", token: String = ""
         req.headers.set("Authorization", String("Bearer ", token))
     var resp = c.send(req)
     return Reply(resp.status, resp.text(), -1, -1, -1)
+
+
+def get_page(url: String, timeout_ms: Int = 30_000) raises -> Reply:
+    """GET `url` (a blog's feed, for blog_feeds), redirects followed; any
+    status comes back as a `Reply`. Connect and each read are bounded by
+    `timeout_ms`."""
+    var c = _client(timeout_ms, timeout_ms)
+    var req = Request(method="GET", url=url)
+    req.headers.set("User-Agent", USER_AGENT)
+    req.headers.set("Accept", "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.5")
+    var resp = c.send(req)
+    return Reply(resp.status, resp.text(), -1, _header_int(resp, "retry-after"), -1)
 
 
 def raw_file(repo: String, branch: String, file: String) raises -> String:
