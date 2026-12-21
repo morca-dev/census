@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.40.3 - 2026-12-21
+
+**Faster table scans**: a scan asks for each file's columns as soon as that file's own footer is in, instead of waiting for the slowest footer of its group.
+
 ## 1.40.2 - 2026-12-20
 
 - **Cheaper table scans**: reads from object storage keep their connections open and spread over them, so a scan of many small files takes less time and CPU. (#309)
