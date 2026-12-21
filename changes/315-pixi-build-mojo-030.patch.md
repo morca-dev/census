@@ -1,0 +1,1 @@
+**Builds again with pixi-build-mojo 0.3**: the tins, dista (0.9.4) and morca (0.52.3) move to releases that keep their precompiled packages, so CI builds its dependencies again. Also brings evloop 0.1.1, which keeps OpenSSL loaded for the life of the process (the TLS crash on macOS, evloop #1).
