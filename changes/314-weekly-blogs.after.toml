@@ -1,0 +1,4 @@
+[[step]]
+id = "blog-feeds-first-run"
+when = "after"
+manual = "blog_feeds (new) runs daily at 04:00 Pacific; to fill digest.blog_posts before the next weekly issue: morca backfill blog_feeds <today>."
