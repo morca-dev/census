@@ -230,7 +230,7 @@ struct WeeklySite(Copyable, Handler):
     """`ARCHIVE`, `ONE` or `FEED`."""
 
     def serve(self, req: Request) raises -> Response:
-        ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=self.cache)[]
+        ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=self.cache)[]
         var held = sw.get()
         ref c = held[]
         if not c.ready:

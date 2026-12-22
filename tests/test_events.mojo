@@ -27,8 +27,8 @@ struct Trickle(GzInput, Movable):
         p.unsafe_write(0)
         self.cell = Int(p)
 
-    def _n(self) -> Pointer[Int, MutUntrackedOrigin]:
-        return Pointer[Int, MutUntrackedOrigin](unsafe_from_address=self.cell)
+    def _n(self) -> Pointer[Int, MutUnsafeUntrackedOrigin]:
+        return Pointer[Int, MutUnsafeUntrackedOrigin](unsafe_from_address=self.cell)
 
     def have(self) raises -> Int:
         return self._n()[]
@@ -36,7 +36,7 @@ struct Trickle(GzInput, Movable):
     def complete(self) raises -> Bool:
         return self._n()[] == self.data.n
 
-    def view(self, n: Int) -> Span[UInt8, MutUntrackedOrigin]:
+    def view(self, n: Int) -> Span[UInt8, MutUnsafeUntrackedOrigin]:
         return self.data.view(n)
 
     def wait(self, want: Int) raises -> Int:

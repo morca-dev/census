@@ -251,7 +251,7 @@ def arrival_order(n: Int) -> List[Int32]:
     return order^
 
 
-comptime _Bytes = Pointer[UInt8, ImmUntrackedOrigin]
+comptime _Bytes = Pointer[UInt8, ImmUnsafeUntrackedOrigin]
 
 
 @always_inline
@@ -301,8 +301,8 @@ def order_by_repo_type(rows: EventRows) -> List[Int32]:
     def before(x: Int32, y: Int32) {imm rp, imm rs, imm tp, imm tsz} -> Bool:
         var i = Int(x)
         var j = Int(y)
-        var pa = Pointer[Int, ImmUntrackedOrigin](unsafe_from_address=rp)
-        var sa = Pointer[Int, ImmUntrackedOrigin](unsafe_from_address=rs)
+        var pa = Pointer[Int, ImmUnsafeUntrackedOrigin](unsafe_from_address=rp)
+        var sa = Pointer[Int, ImmUnsafeUntrackedOrigin](unsafe_from_address=rs)
         var c = _compare(
             _Bytes(unsafe_from_address=pa[unsafe_offset=i]),
             sa[unsafe_offset=i],
@@ -311,8 +311,8 @@ def order_by_repo_type(rows: EventRows) -> List[Int32]:
         )
         if c != 0:
             return c < 0
-        var pb = Pointer[Int, ImmUntrackedOrigin](unsafe_from_address=tp)
-        var sb = Pointer[Int, ImmUntrackedOrigin](unsafe_from_address=tsz)
+        var pb = Pointer[Int, ImmUnsafeUntrackedOrigin](unsafe_from_address=tp)
+        var sb = Pointer[Int, ImmUnsafeUntrackedOrigin](unsafe_from_address=tsz)
         c = _compare(
             _Bytes(unsafe_from_address=pb[unsafe_offset=i]),
             sb[unsafe_offset=i],
@@ -369,7 +369,7 @@ def write_event_files(
         members[g].append(r)
     var group_rows = w.options.row_group_rows
     if group_rows <= 0:
-        group_rows = Int.MAX
+        group_rows = Int.max
     for g in range(len(members)):
         ref these = members[g]
         var lo = 0

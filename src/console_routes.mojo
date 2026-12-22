@@ -55,8 +55,8 @@ struct Site(Copyable, Handler):
     """The address of the `Swap[QueryModel]`."""
 
     def serve(self, req: Request) raises -> Response:
-        ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=self.cache)[]
-        ref runs = Pointer[Swap[CheckRun], MutUntrackedOrigin](unsafe_from_address=self.checks)[]
+        ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=self.cache)[]
+        ref runs = Pointer[Swap[CheckRun], MutUnsafeUntrackedOrigin](unsafe_from_address=self.checks)[]
         if self.page == 10:
             return _checks_page(runs.get()[])
         # One reference for the whole request: a rebuild that finishes meanwhile
@@ -77,7 +77,7 @@ struct Site(Copyable, Handler):
     def _query_vector(self, req: Request, c: Cache) -> List[Float32]:
         """`?q=` embedded, when the model is loaded and is the revision the
         repos were embedded with; else empty (text search only)."""
-        ref models = Pointer[Swap[QueryModel], MutUntrackedOrigin](unsafe_from_address=self.model)[]
+        ref models = Pointer[Swap[QueryModel], MutUnsafeUntrackedOrigin](unsafe_from_address=self.model)[]
         var held = models.get()
         if not held[].ready() or held[].rev() != c.embed_rev:
             return List[Float32]()
