@@ -51,7 +51,9 @@ def test_needs_build() raises:
 
 
 def _writer(arg: OpaquePtr) -> OpaquePtr:
-    var s = Pointer[Swap[Doc], MutUntrackedOrigin](unsafe_from_address=Int(arg))
+    var s = Pointer[Swap[Doc], MutUnsafeUntrackedOrigin](
+        unsafe_from_address=Int(arg)
+    )
     for i in range(2, 2000):
         s[].put(Doc(i))
     return arg

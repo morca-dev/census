@@ -439,7 +439,7 @@ def posthog_flusher(arg: OpaquePtr) -> OpaquePtr:
     """The flusher thread: `arg` is the address of the `EventQueue`, which
     lives as long as the process. It looks every second and sends when
     `FLUSH_SECS` have passed or `FLUSH_AT` events wait."""
-    ref q = Pointer[EventQueue, MutUntrackedOrigin](unsafe_from_address=Int(arg))[]
+    ref q = Pointer[EventQueue, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(arg))[]
     var last_flush = Int64(perf_counter_ns())
     var last_log = Int64(-1)
     while True:

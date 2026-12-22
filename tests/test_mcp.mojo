@@ -407,7 +407,7 @@ def test_get_more_tools_events() raises:
     var state = _state(key="phc_test")
     var r = _router(state)
     _ = _post(r, _call("get_more_tools", '{"context":"Need a tool for \\"x\\"\\nand y"}'))
-    ref st = Pointer[McpState, MutUntrackedOrigin](unsafe_from_address=state)[]
+    ref st = Pointer[McpState, MutUnsafeUntrackedOrigin](unsafe_from_address=state)[]
     var got = st.events.take()
     assert_equal(len(got), 1)
     var j = got[0]
@@ -430,7 +430,7 @@ def test_get_more_tools_events() raises:
     var off = _state()
     var r_off = _router(off)
     assert_true(MORE_TOOLS_REPLY in _body(_post(r_off, _call("get_more_tools", '{"context":"x"}'))))
-    ref st_off = Pointer[McpState, MutUntrackedOrigin](unsafe_from_address=off)[]
+    ref st_off = Pointer[McpState, MutUnsafeUntrackedOrigin](unsafe_from_address=off)[]
     assert_false(st_off.events.on())
     assert_equal(st_off.events.count(), 0)
 

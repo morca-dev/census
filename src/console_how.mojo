@@ -457,8 +457,8 @@ struct HowSite(Copyable, Handler):
     var live: Int
 
     def serve(self, req: Request) raises -> Response:
-        ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=self.cache)[]
-        ref lv = Pointer[Swap[LiveData], MutUntrackedOrigin](unsafe_from_address=self.live)[]
+        ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=self.cache)[]
+        ref lv = Pointer[Swap[LiveData], MutUnsafeUntrackedOrigin](unsafe_from_address=self.live)[]
         var held = sw.get()
         var live = lv.get()
         return how(req, by_the_numbers(numbers_of(held[], live[], now())))

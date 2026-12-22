@@ -948,7 +948,7 @@ def _query_vector(model: Int, c: Cache, q: String) -> List[Float32]:
     were embedded with; else empty (text search only), as the search page."""
     if model == 0 or q.byte_length() == 0:
         return List[Float32]()
-    ref models = Pointer[Swap[QueryModel], MutUntrackedOrigin](unsafe_from_address=model)[]
+    ref models = Pointer[Swap[QueryModel], MutUnsafeUntrackedOrigin](unsafe_from_address=model)[]
     var held = models.get()
     if not held[].ready() or held[].rev() != c.embed_rev:
         return List[Float32]()
@@ -1137,8 +1137,8 @@ struct McpSite(Copyable, Handler):
 
     def serve(self, req: Request) raises -> Response:
         var started = Int(perf_counter_ns())
-        ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=self.cache)[]
-        ref st = Pointer[McpState, MutUntrackedOrigin](unsafe_from_address=self.state)[]
+        ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=self.cache)[]
+        ref st = Pointer[McpState, MutUnsafeUntrackedOrigin](unsafe_from_address=self.state)[]
         var held = sw.get()
         var oc = Outcome()
         var resp: Response

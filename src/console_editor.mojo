@@ -392,7 +392,7 @@ def edit_page(req: Request, c: Cache, e: Editor, jobs: Int) raises -> Response:
         return _no_store(resp^)
     if repo != asked:
         return _see(String("/editor/spotlight/", repo))
-    ref dj = Pointer[DraftJobs, MutUntrackedOrigin](unsafe_from_address=jobs)[]
+    ref dj = Pointer[DraftJobs, MutUnsafeUntrackedOrigin](unsafe_from_address=jobs)[]
     var root = queue_root()
     var queued = load(root, repo)
     var past = past_spotlights()
@@ -733,8 +733,8 @@ def draft_one(c: Cache, repo: String) raises -> DraftState:
 def draft_worker(arg: OpaquePtr) -> OpaquePtr:
     """The thread that writes the drafts `DraftJobs` is asked for, one at
     a time; `arg` is the `DraftJobs`'s address."""
-    ref dj = Pointer[DraftJobs, MutUntrackedOrigin](unsafe_from_address=Int(arg))[]
-    ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=dj.cache)[]
+    ref dj = Pointer[DraftJobs, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(arg))[]
+    ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=dj.cache)[]
     while True:
         var repo = dj.take()
         if not repo:
@@ -796,7 +796,7 @@ struct EditorSite(Copyable, Handler):
                 path = bare^
             return _see(String("/editor/login?next=", path))
         ref e = ed.value()
-        ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=self.cache)[]
+        ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=self.cache)[]
         var held = sw.get()
         ref c = held[]
         if not c.ready:
@@ -885,7 +885,7 @@ struct EditorSite(Copyable, Handler):
         var repo = _library(c, asked)
         if not repo:
             return _see(String("/editor/spotlight/", asked))
-        ref dj = Pointer[DraftJobs, MutUntrackedOrigin](unsafe_from_address=self.jobs)[]
+        ref dj = Pointer[DraftJobs, MutUnsafeUntrackedOrigin](unsafe_from_address=self.jobs)[]
         var f = form(req)
         var action = f.get("action", String())
         var root = queue_root()
