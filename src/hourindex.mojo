@@ -143,32 +143,35 @@ struct HourIndex(Movable):
             )
         ref c = self.cells[i]
         c.events += 1
-        if type == "WatchEvent":
-            c.stars += 1
-        elif type == "ForkEvent":
-            c.forks += 1
-        elif type == "PushEvent":
-            c.pushes += 1
-        # Issues and pull requests count only when opened, as in
-        # `activity.add_event` (the two must agree: mojo_activity reads these
-        # counts in place of the events).
-        elif type == "IssuesEvent":
-            if _action_is(payload, "opened"):
-                c.issues_opened += 1
-        elif type == "PullRequestEvent":
-            if _action_is(payload, "opened"):
-                c.prs_opened += 1
-        elif type == "ReleaseEvent":
-            var rel = parse_release(repo, 0, actor, payload)
-            if rel:
-                var r = rel.take()
-                c.releases += 1
-                self.releases.append(
-                    ReleaseEvent(
-                        repo, at, actor, r.tag, r.name, r.published_at,
-                        r.prerelease,
+        match type:
+            case "WatchEvent":
+                c.stars += 1
+            case "ForkEvent":
+                c.forks += 1
+            case "PushEvent":
+                c.pushes += 1
+            # Issues and pull requests count only when opened, as in
+            # `activity.add_event` (the two must agree: mojo_activity reads these
+            # counts in place of the events).
+            case "IssuesEvent":
+                if _action_is(payload, "opened"):
+                    c.issues_opened += 1
+            case "PullRequestEvent":
+                if _action_is(payload, "opened"):
+                    c.prs_opened += 1
+            case "ReleaseEvent":
+                var rel = parse_release(repo, 0, actor, payload)
+                if rel:
+                    var r = rel.take()
+                    c.releases += 1
+                    self.releases.append(
+                        ReleaseEvent(
+                            repo, at, actor, r.tag, r.name, r.published_at,
+                            r.prerelease,
+                        )
                     )
-                )
+            case _:
+                pass
 
     def candidate_batch(self) raises -> RecordBatch:
         """One row per (repository, hour, reason)."""

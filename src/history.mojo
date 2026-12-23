@@ -18,7 +18,7 @@ from dista import Seq
 from contributors import AuthorMonth, read_authors
 from filemix import FileMix
 
-from command import STDERR_DROP, STDERR_MERGE, git, make_dirs, remove_tree
+from command import git, make_dirs, remove_tree
 from retry import backoff_ms, env_int, log_retry, nap_ms
 from deps import names_mojo_pkg
 from versions import (
@@ -318,7 +318,7 @@ def git_clone(repo: String, dir: String, flags: List[String]) raises -> Tuple[In
             args.append(f)
         args.append(String("https://github.com/", repo, ".git"))
         args.append(dir)
-        var r = git(args, timeout, STDERR_MERGE)
+        var r = git(args, timeout, .merge)
         if r[0] == 0:
             return r^
         var err = String(r[1].strip())
@@ -334,7 +334,7 @@ def git_clone(repo: String, dir: String, flags: List[String]) raises -> Tuple[In
 
 def _show(dir: String, sha: String, file: String) raises -> String:
     """The contents of `file` at `sha`, or "" if it isn't there."""
-    var r = git(["-C", dir, "show", String(sha, ":", file)], stderr=STDERR_DROP)
+    var r = git(["-C", dir, "show", String(sha, ":", file)], stderr=.drop)
     if r[0] != 0:
         return String()
     return r[1]
@@ -402,35 +402,36 @@ struct _State:
         if kind == "conda-build":
             self.conda_build += 1 if exists else -1
             return
-        if path == "pixi.toml":
-            self.f.pixi_toml = exists
-        elif path == "pixi.lock":
-            self.f.pixi_lock = exists
-        elif path == "mojoproject.toml":
-            self.f.mojoproject = exists
-        elif path == "magic.lock":
-            self.f.magic_lock = exists
-        elif path == "uv.lock":
-            self.f.uv_lock = exists
-        elif path == "poetry.lock":
-            self.f.poetry_lock = exists
-        elif path == "pdm.lock":
-            self.f.pdm_lock = exists
-        elif is_python_manifest(path):
-            var at = -1
-            for i in range(len(self.py_files)):
-                if self.py_files[i] == path:
-                    at = i
-            if exists and at < 0:
-                self.py_files.append(path)
-            elif not exists and at >= 0:
-                _ = self.py_files.pop(at)
-            self.py_touched = True
-        elif is_bazel_file(path):
-            self.f.bazel = exists
-            return  # the tooling changes, the Mojo version doesn't
-        else:
-            return
+        match path:
+            case "pixi.toml":
+                self.f.pixi_toml = exists
+            case "pixi.lock":
+                self.f.pixi_lock = exists
+            case "mojoproject.toml":
+                self.f.mojoproject = exists
+            case "magic.lock":
+                self.f.magic_lock = exists
+            case "uv.lock":
+                self.f.uv_lock = exists
+            case "poetry.lock":
+                self.f.poetry_lock = exists
+            case "pdm.lock":
+                self.f.pdm_lock = exists
+            case _ if is_python_manifest(path):
+                var at = -1
+                for i in range(len(self.py_files)):
+                    if self.py_files[i] == path:
+                        at = i
+                if exists and at < 0:
+                    self.py_files.append(path)
+                elif not exists and at >= 0:
+                    _ = self.py_files.pop(at)
+                self.py_touched = True
+            case _ if is_bazel_file(path):
+                self.f.bazel = exists
+                return  # the tooling changes, the Mojo version doesn't
+            case _:
+                return
         self.touched = True
 
     def any_file(self) -> Bool:

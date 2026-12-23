@@ -259,51 +259,44 @@ def html_text(html: String) -> String:
                 skip = 1
                 skip_tag = name
                 continue
-            if name == "h1" or name == "h2" or name == "h3":
-                if closing:
-                    out += "\n\n"
-                else:
-                    out += "\n\n#"
-                    if name != "h1":
-                        out += "#" if name == "h2" else "##"
-                    out += " "
-            elif name == "li":
-                if not closing:
-                    out += "\n- "
-            elif name == "td" or name == "th":
-                if closing:
-                    out += " | "
-            elif name == "tr":
-                out += "\n"
-            elif (
-                name == "p"
-                or name == "div"
-                or name == "ul"
-                or name == "ol"
-                or name == "table"
-                or name == "figure"
-                or name == "figcaption"
-                or name == "pre"
-                or name == "br"
-            ):
-                out += "\n\n" if name != "br" else "\n"
-            elif name == "code":
-                out += "`"
-            elif name == "a":
-                if closing:
-                    if href:
-                        out.write("](", _absolute(href), ")")
-                    href = String()
-                else:
-                    href = _attr(tag, "href")
-                    if href.startswith("#"):
-                        href = String()  # a link within the page
-                    if href:
-                        out += "["
-            elif name == "img" and not closing:
-                var alt = _attr(tag, "alt")
-                if alt:
-                    out.write("[image: ", alt, "]")
+            match name:
+                case "h1" | "h2" | "h3":
+                    if closing:
+                        out += "\n\n"
+                    else:
+                        out += "\n\n#"
+                        if name != "h1":
+                            out += "#" if name == "h2" else "##"
+                        out += " "
+                case "li":
+                    if not closing:
+                        out += "\n- "
+                case "td" | "th":
+                    if closing:
+                        out += " | "
+                case "tr":
+                    out += "\n"
+                case "p" | "div" | "ul" | "ol" | "table" | "figure" | "figcaption" | "pre" | "br":
+                    out += "\n\n" if name != "br" else "\n"
+                case "code":
+                    out += "`"
+                case "a":
+                    if closing:
+                        if href:
+                            out.write("](", _absolute(href), ")")
+                        href = String()
+                    else:
+                        href = _attr(tag, "href")
+                        if href.startswith("#"):
+                            href = String()  # a link within the page
+                        if href:
+                            out += "["
+                case "img" if not closing:
+                    var alt = _attr(tag, "alt")
+                    if alt:
+                        out.write("[image: ", alt, "]")
+                case _:
+                    pass
             continue
         if skip > 0:
             i += 1

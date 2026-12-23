@@ -77,12 +77,13 @@ def main() raises:
             for c in range(len(names)):
                 ref a = b.column(col(b, names[c]))
                 var k = kinds[byte=c]
-                if k == "S":
-                    line.write(str_at(a, r), "\x1f")
-                elif k == "I":
-                    line.write(i64_at(a, r), "\x1f")
-                else:
-                    line.write(bool_at(a, r), "\x1f")
+                match k:
+                    case "S":
+                        line.write(str_at(a, r), "\x1f")
+                    case "I":
+                        line.write(i64_at(a, r), "\x1f")
+                    case _:
+                        line.write(bool_at(a, r), "\x1f")
             rows += 1
             if str_at(b.column(col(b, "repo")), r).byte_length() == 0:
                 markers += 1

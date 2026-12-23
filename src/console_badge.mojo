@@ -27,8 +27,13 @@ comptime BRAND_COLOR = "#b45309"
 comptime GREY = "#9f9f9f"
 comptime LABEL_COLOR = "#555"
 
-comptime USED_BY = 0
-comptime MOJO = 1
+enum BadgeKind:
+    """What a badge shows."""
+
+    case used_by
+    """How many repositories depend on the repository."""
+    case mojo
+    """The Mojo version the repository builds with."""
 
 
 @fieldwise_init
@@ -80,8 +85,8 @@ def version_badge(l: Library) -> Badge:
     return Badge("mojo", "unknown", GREY, True)
 
 
-def missing_badge(kind: Int) -> Badge:
-    return Badge("used by" if kind == USED_BY else "mojo", "not indexed", GREY, False)
+def missing_badge(kind: BadgeKind) -> Badge:
+    return Badge("used by" if kind == .used_by else "mojo", "not indexed", GREY, False)
 
 
 def _lower_width(i: Int) -> Int:
@@ -192,13 +197,15 @@ def find_repo(c: Cache, repo: String) -> Optional[Library]:
     return None
 
 
-def badge_of(c: Cache, repo: String, kind: Int) raises -> Badge:
+def badge_of(c: Cache, repo: String, kind: BadgeKind) raises -> Badge:
     var found = find_repo(c, repo)
     if not found:
         return missing_badge(kind)
-    if kind == USED_BY:
-        return used_by_badge(found.value())
-    return version_badge(found.value())
+    match kind:
+        case .used_by:
+            return used_by_badge(found.value())
+        case .mojo:
+            return version_badge(found.value())
 
 
 @fieldwise_init
@@ -207,8 +214,7 @@ struct BadgeSite(Copyable, Handler):
 
     var cache: Int
     """The address of the `Swap[Cache]`, which lives as long as the process."""
-    var kind: Int
-    """`USED_BY` or `MOJO`."""
+    var kind: BadgeKind
     var json: Bool
 
     def serve(self, req: Request) raises -> Response:

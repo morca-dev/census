@@ -212,57 +212,58 @@ def decode_entities(s: String) -> String:
         var name = _slice(b, i + 1, semi)
         var rep = String()
         var known = True
-        if name == "amp":
-            rep = "&"
-        elif name == "lt":
-            rep = "<"
-        elif name == "gt":
-            rep = ">"
-        elif name == "quot":
-            rep = '"'
-        elif name == "apos":
-            rep = "'"
-        elif name == "nbsp":
-            rep = " "
-        elif name == "rsquo" or name == "lsquo":
-            rep = "’" if name == "rsquo" else "‘"
-        elif name == "ldquo":
-            rep = "“"
-        elif name == "rdquo":
-            rep = "”"
-        elif name == "hellip":
-            rep = "…"
-        elif name == "mdash":
-            rep = "—"
-        elif name == "ndash":
-            rep = "–"
-        elif name.startswith("#"):
-            var cp = 0
-            var digits = name.as_bytes()
-            var hex = len(digits) > 1 and (digits[1] == UInt8(ord("x")) or digits[1] == UInt8(ord("X")))
-            var k = 2 if hex else 1
-            if k >= len(digits):
+        match name:
+            case "amp":
+                rep = "&"
+            case "lt":
+                rep = "<"
+            case "gt":
+                rep = ">"
+            case "quot":
+                rep = '"'
+            case "apos":
+                rep = "'"
+            case "nbsp":
+                rep = " "
+            case "rsquo" | "lsquo":
+                rep = "’" if name == "rsquo" else "‘"
+            case "ldquo":
+                rep = "“"
+            case "rdquo":
+                rep = "”"
+            case "hellip":
+                rep = "…"
+            case "mdash":
+                rep = "—"
+            case "ndash":
+                rep = "–"
+            case _ if name.startswith("#"):
+                var cp = 0
+                var digits = name.as_bytes()
+                var hex = len(digits) > 1 and (digits[1] == UInt8(ord("x")) or digits[1] == UInt8(ord("X")))
+                var k = 2 if hex else 1
+                if k >= len(digits):
+                    known = False
+                while known and k < len(digits):
+                    var c = Int(digits[k])
+                    var v = -1
+                    if c >= ord("0") and c <= ord("9"):
+                        v = c - ord("0")
+                    elif hex and c >= ord("a") and c <= ord("f"):
+                        v = c - ord("a") + 10
+                    elif hex and c >= ord("A") and c <= ord("F"):
+                        v = c - ord("A") + 10
+                    if v < 0:
+                        known = False
+                        break
+                    cp = cp * (16 if hex else 10) + v
+                    if cp > 0x10FFFF:
+                        known = False
+                    k += 1
+                if known:
+                    _put_utf8(rep, cp)
+            case _:
                 known = False
-            while known and k < len(digits):
-                var c = Int(digits[k])
-                var v = -1
-                if c >= ord("0") and c <= ord("9"):
-                    v = c - ord("0")
-                elif hex and c >= ord("a") and c <= ord("f"):
-                    v = c - ord("a") + 10
-                elif hex and c >= ord("A") and c <= ord("F"):
-                    v = c - ord("A") + 10
-                if v < 0:
-                    known = False
-                    break
-                cp = cp * (16 if hex else 10) + v
-                if cp > 0x10FFFF:
-                    known = False
-                k += 1
-            if known:
-                _put_utf8(rep, cp)
-        else:
-            known = False
         if not known:
             i += 1
             continue

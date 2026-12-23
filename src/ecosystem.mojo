@@ -172,12 +172,15 @@ def _clean(s: String) -> String:
         if c == "\n" or c == "\r" or c == "\t" or c == " ":
             space = out.byte_length() > 0
             continue
-        if c == "[" or c == "]":
-            c = String("(") if c == "[" else String(")")
-        elif c == "`":
-            c = String("'")
-        elif c == "<" or c == ">":
-            continue
+        match c:
+            case "[" | "]":
+                c = String("(") if c == "[" else String(")")
+            case "`":
+                c = String("'")
+            case "<" | ">":
+                continue
+            case _:
+                pass
         if space:
             out += " "
             space = False

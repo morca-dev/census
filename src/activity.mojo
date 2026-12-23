@@ -127,23 +127,26 @@ def add_event(
     acc.row.events += 1
     if actor.byte_length() > 0:
         acc.actors[actor] = True
-    if type == "WatchEvent":
-        acc.row.stars += 1
-    elif type == "ForkEvent":
-        acc.row.forks += 1
-    elif type == "PushEvent":
-        acc.row.pushes += 1
-    elif type == "IssuesEvent":
-        if _action(payload) == "opened":
-            acc.row.issues_opened += 1
-    elif type == "PullRequestEvent":
-        if _action(payload) == "opened":
-            acc.row.prs_opened += 1
-    elif type == "ReleaseEvent":
-        var rel = parse_release(acc.row.repo, acc.row.day, actor, payload)
-        if rel:
-            acc.row.releases += 1
-            releases.append(rel.take())
+    match type:
+        case "WatchEvent":
+            acc.row.stars += 1
+        case "ForkEvent":
+            acc.row.forks += 1
+        case "PushEvent":
+            acc.row.pushes += 1
+        case "IssuesEvent":
+            if _action(payload) == "opened":
+                acc.row.issues_opened += 1
+        case "PullRequestEvent":
+            if _action(payload) == "opened":
+                acc.row.prs_opened += 1
+        case "ReleaseEvent":
+            var rel = parse_release(acc.row.repo, acc.row.day, actor, payload)
+            if rel:
+                acc.row.releases += 1
+                releases.append(rel.take())
+        case _:
+            pass
 
 
 def finish(var accs: Dict[String, Acc]) -> List[ActivityRow]:
