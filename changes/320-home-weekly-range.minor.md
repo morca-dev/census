@@ -1,0 +1,1 @@
+- **The home page links to the latest This Week in Mojo**, and the growth charts show the last 3 months, the last 12 (the default) or all of them. (#320)

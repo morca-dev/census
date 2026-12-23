@@ -163,6 +163,20 @@ def _dates(title: String) -> String:
     return title
 
 
+def weekly_teaser(issues: List[WeeklyIssue]) -> String:
+    """The home page's card for the latest issue (`issues` newest first):
+    its dates and summary, the whole card a link to it; empty before the
+    first issue."""
+    if len(issues) == 0:
+        return String()
+    ref w = issues[0]
+    return String(
+        "<a class=twim href='/weekly/", w.week, "'><b>This Week in Mojo</b><span>",
+        html_escape(_dates(w.title)), "</span><small>", html_escape(w.summary),
+        "</small><em>Read the issue &rarr;</em></a>",
+    )
+
+
 def _issue_nav(issues: List[WeeklyIssue], i: Int) -> String:
     """Links to the issue before and after `issues[i]` (newest first)."""
     if len(issues) < 2:
