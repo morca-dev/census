@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.42.0 - 2026-12-23
+
+- **The home page links to the latest This Week in Mojo**, and the growth charts show the last 3 months, the last 12 (the default) or all of them. (#320)
+
 ## 1.41.0 - 2026-12-21
 
 - **A Blogs section in This Week in Mojo**: a new daily pipeline, blog_feeds, reads the followed blogs' feeds (Modular's and morca's to start) into the new tables `digest.blog_posts` and `digest.blog_feeds`. Each issue then lists the week's posts last, and the editor manages the feeds and hides posts at `/editor/blogs`. (#314)
