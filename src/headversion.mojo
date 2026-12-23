@@ -19,7 +19,7 @@ and a `recipe.yaml` of its own), the rows of `mojo.repo_deps`.
 
 
 from deps import Dep, declared_count, dedupe, encode_deps, is_recipe, manifest_deps
-from command import STDERR_DROP, TIMED_OUT, git, remove_tree
+from command import TIMED_OUT, git, remove_tree
 from history import _workdir, git_clone, git_net, git_timeout_ms, safe_repo
 from mojo_releases import estimate_version
 from versions import (
@@ -189,7 +189,7 @@ def _show(dir: String, rev: String, path: String) raises -> String:
     var args = git_net()
     for a in ["-C", dir, "show", String(rev, ":", path)]:
         args.append(a)
-    var r = git(args, git_timeout_ms(), STDERR_DROP, MAX_BYTES)
+    var r = git(args, git_timeout_ms(), .drop, MAX_BYTES)
     if r[0] == TIMED_OUT:
         # Not "no such file": the repository fails, and keeps its old row.
         raise Error("git show ", path, ": ", r[1])
@@ -222,22 +222,23 @@ def _first(
         # too, and they aren't pixi manifests: when `manifest_version` finds
         # nothing, `pin_version` reads their `mojo==...` pins.
         var v: String
-        if kind == "lock":
-            # A conda lock (`.../mojo-1.2.0-....conda`), else a Python one
-            # (`name = "mojo"`, `version = "1.2.0"`).
-            v = lock_version(text)
-            if not usable(v):
-                v = pylock_version(text)
-        elif kind == "manifest":
-            v = manifest_version(text)
-            if not usable(v):
-                v = pin_version(text)
-        elif kind == "file":
-            v = file_version(text)
-        elif kind == "readme":
-            v = readme_version(text)
-        else:
-            v = script_version(text)
+        match kind:
+            case "lock":
+                # A conda lock (`.../mojo-1.2.0-....conda`), else a Python one
+                # (`name = "mojo"`, `version = "1.2.0"`).
+                v = lock_version(text)
+                if not usable(v):
+                    v = pylock_version(text)
+            case "manifest":
+                v = manifest_version(text)
+                if not usable(v):
+                    v = pin_version(text)
+            case "file":
+                v = file_version(text)
+            case "readme":
+                v = readme_version(text)
+            case _:
+                v = script_version(text)
         if usable(v):
             file = p
             return v^
@@ -326,18 +327,21 @@ def _read(repo: String, dir: String, mut out: HeadVersion) raises:
     var picked = pick_head(lock, manifest, vfile, ci, docker, readme)
     out.version = picked[0]
     out.source = picked[1]
-    if picked[1] == "lock":
-        out.file = f_lock
-    elif picked[1] == "manifest":
-        out.file = f_manifest
-    elif picked[1] == "file":
-        out.file = f_file
-    elif picked[1] == "ci":
-        out.file = f_ci
-    elif picked[1] == "docker":
-        out.file = f_docker
-    elif picked[1] == "readme":
-        out.file = f_readme
+    match picked[1]:
+        case "lock":
+            out.file = f_lock
+        case "manifest":
+            out.file = f_manifest
+        case "file":
+            out.file = f_file
+        case "ci":
+            out.file = f_ci
+        case "docker":
+            out.file = f_docker
+        case "readme":
+            out.file = f_readme
+        case _:
+            pass
     if repo == "modular/modular":
         # The repository states its own version in the lock file of Mojo/.
         var own = lock_version(_show(dir, "HEAD", "Mojo/pixi.lock"))
@@ -351,7 +355,7 @@ def _read(repo: String, dir: String, mut out: HeadVersion) raises:
     # clone has only HEAD, so modular/modular falls back to HEAD's date.)
     var last = git(
         ["-C", dir, "log", "-1", "--format=%ct", "HEAD", "--", "*.mojo", "*.🔥"],
-        stderr=STDERR_DROP,
+        stderr=.drop,
     )
     var secs: Int64
     try:

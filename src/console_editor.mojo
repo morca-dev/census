@@ -55,16 +55,32 @@ comptime HINT = "census_editor_hint"
 comptime DAYS = 30
 comptime NO_STORE = "private, no-store"
 
-comptime LOGIN_FORM = 0
-comptime LOGIN = 1
-comptime LOGOUT = 2
-comptime QUEUE = 3
-comptime QUEUE_POST = 4
-comptime EDIT = 5
-comptime EDIT_POST = 6
-comptime ADD = 7
-comptime BLOGS = 8
-comptime BLOGS_POST = 9
+
+enum EditorRoute:
+    """Which /editor route an `EditorSite` serves."""
+
+    case login_form
+    """`GET /editor/login`."""
+    case login
+    """`POST /editor/login`."""
+    case logout
+    """`POST /editor/logout`."""
+    case queue
+    """`GET /editor/spotlights`."""
+    case queue_post
+    """`POST /editor/spotlights`."""
+    case edit
+    """`GET /editor/spotlight/:owner/:name`."""
+    case edit_post
+    """`POST /editor/spotlight/:owner/:name`."""
+    case add
+    """`GET /editor/spotlight?repo=`."""
+    case blogs
+    """`GET /editor/blogs`."""
+    case blogs_post
+    """`POST /editor/blogs`."""
+
+
 comptime RECENT_POSTS = 60
 """Posts listed on /editor/blogs, newest first."""
 
@@ -420,22 +436,24 @@ def edit_page(req: Request, c: Cache, e: Editor, jobs: Int) raises -> Response:
             "</a>: the weekly run won't take it again.</p>",
         )
     var refresh = False
-    if job.state == "pending":
-        notes += _msg("Drafting with GLM 5.3; this page reloads until the draft is ready (about a minute).")
-        refresh = True
-    elif job.state == "ready":
-        if req.query_param("draft") == "1" or not text:
-            text = job.text.copy()
-            notes += _msg("The draft is below, not saved yet: edit it and save.")
-        else:
-            notes += String(
-                "<p class=note>A draft is ready: <a href='/editor/spotlight/", repo,
-                "?draft=1'>put it in the editor</a> (replaces the text below until you save).</p>",
-            )
-    elif job.state == "failed":
-        notes += _msg(String("The draft failed: ", job.error))
-    if not queued and not week and not text and job.state == "none":
-        notes += "<p>Not queued. Draft a text with the model, or write one, and save it.</p>"
+    match job:
+        case .none():
+            if not queued and not week and not text:
+                notes += "<p>Not queued. Draft a text with the model, or write one, and save it.</p>"
+        case .pending():
+            notes += _msg("Drafting with GLM 5.3; this page reloads until the draft is ready (about a minute).")
+            refresh = True
+        case .ready(draft):
+            if req.query_param("draft") == "1" or not text:
+                text = draft.copy()
+                notes += _msg("The draft is below, not saved yet: edit it and save.")
+            else:
+                notes += String(
+                    "<p class=note>A draft is ready: <a href='/editor/spotlight/", repo,
+                    "?draft=1'>put it in the editor</a> (replaces the text below until you save).</p>",
+                )
+        case .failed(error):
+            notes += _msg(String("The draft failed: ", error))
     var h = _head(String("Spotlight: ", repo), e)
     h += notes
     h += String(
@@ -526,14 +544,17 @@ def blogs_page(req: Request, e: Editor) raises -> Response:
     var checks = last_checks()
     var h = _head("Blogs", e)
     var said = req.query_param("msg")
-    if said == "added":
-        h += _msg("Feed added. Its posts appear after blog_feeds' next run (daily at 04:00 Pacific).")
-    elif said == "bad":
-        h += _msg("That isn't an http(s) feed URL, or the name is missing.")
-    elif said == "dup":
-        h += _msg("That feed is already in the list.")
-    elif said == "saved":
-        h += _msg("Saved.")
+    match said:
+        case "added":
+            h += _msg("Feed added. Its posts appear after blog_feeds' next run (daily at 04:00 Pacific).")
+        case "bad":
+            h += _msg("That isn't an http(s) feed URL, or the name is missing.")
+        case "dup":
+            h += _msg("That feed is already in the list.")
+        case "saved":
+            h += _msg("Saved.")
+        case _:
+            pass
     h += (
         "<p class=note>The feeds blog_feeds reads every morning for the issue's Blogs section, which lists"
         " the posts published in the week (Monday to Sunday UTC). A paused feed isn't read; its posts are"
@@ -628,12 +649,13 @@ def blogs_post(req: Request, e: Editor) raises -> Response:
         return _see("/editor/blogs?msg=added")
     if at < 0:
         return _see("/editor/blogs")
-    if action == "pause" or action == "resume":
-        feeds[at].active = action == "resume"
-    elif action == "remove":
-        _ = feeds.pop(at)
-    else:
-        return _see("/editor/blogs")
+    match action:
+        case "pause" | "resume":
+            feeds[at].active = action == "resume"
+        case "remove":
+            _ = feeds.pop(at)
+        case _:
+            return _see("/editor/blogs")
     save_feeds(root, feeds)
     return _see("/editor/blogs?msg=saved")
 
@@ -641,12 +663,17 @@ def blogs_post(req: Request, e: Editor) raises -> Response:
 # ── drafting off the server thread ───────────────────────────────────────────
 
 
-@fieldwise_init
-struct DraftState(Copyable, Movable):
-    var state: String
-    """`none`, `pending`, `ready` or `failed`."""
-    var text: String
-    var error: String
+union DraftState(Copyable):
+    """Where a library's spotlight draft is."""
+
+    case none()
+    """Not asked for."""
+    case pending()
+    """Asked for, or being written."""
+    case ready(String)
+    """The draft's text."""
+    case failed(String)
+    """Why there is no draft."""
 
 
 struct DraftJobs(Movable):
@@ -704,9 +731,9 @@ struct DraftJobs(Movable):
 
     def state(mut self, repo: String) -> DraftState:
         self._lock.lock()
-        var out = DraftState(String("none"), String(), String())
+        var out: DraftState = .none()
         if repo == self.busy or repo in self.pending:
-            out = DraftState(String("pending"), String(), String())
+            out = .pending()
         elif repo in self.done:
             try:
                 out = self.done[repo].copy()
@@ -723,11 +750,11 @@ def draft_one(c: Cache, repo: String) raises -> DraftState:
     var d = WeekData(c.libs.copy(), start)
     var cand = d.candidate(repo)
     if not cand:
-        return DraftState(String("failed"), String(), String(repo, " isn't a library in the census"))
+        return .failed(String(repo, " isn't a library in the census"))
     var got = write_spotlight(material(cand.value(), readme(repo)))
     if got.text:
-        return DraftState(String("ready"), got.text.copy(), String())
-    return DraftState(String("failed"), String(), got.error.copy())
+        return .ready(got.text.copy())
+    return .failed(got.error.copy())
 
 
 def draft_worker(arg: OpaquePtr) -> OpaquePtr:
@@ -745,8 +772,11 @@ def draft_worker(arg: OpaquePtr) -> OpaquePtr:
             var held = sw.get()
             got = draft_one(held[], repo)
         except e:
-            got = DraftState(String("failed"), String(), String(e))
-        print("console: spotlight draft of", repo, ":", got.state, got.error)
+            got = .failed(String(e))
+        if case .failed(error) = got:
+            print("console: spotlight draft of", repo, ": failed", error)
+        else:
+            print("console: spotlight draft of", repo, ": ready")
         dj.finish(repo, got^)
     return OpaquePtr(unsafe_from_address=0)
 
@@ -762,7 +792,7 @@ struct EditorSite(Copyable, Handler):
     """The address of the `Swap[Cache]`."""
     var jobs: Int
     """The address of the `DraftJobs`."""
-    var kind: Int
+    var kind: EditorRoute
 
     def serve(self, req: Request) raises -> Response:
         try:
@@ -776,14 +806,14 @@ struct EditorSite(Copyable, Handler):
             return _no_store(resp^)
 
     def _serve(self, req: Request) raises -> Response:
-        if self.kind == LOGIN_FORM:
+        if self.kind == .login_form:
             return login_page(safe_next(req.query_param("next")))
         if req.method == "POST" and not same_origin(req):
             var r = Response(status=403, reason="Forbidden", body=List[UInt8]("a form of another site".as_bytes()))
             return _no_store(r^)
-        if self.kind == LOGIN:
+        if self.kind == .login:
             return self._login(req)
-        if self.kind == LOGOUT:
+        if self.kind == .logout:
             return self._logout(req)
         var ed = editor_of(req)
         if not ed:
@@ -804,22 +834,26 @@ struct EditorSite(Copyable, Handler):
             cold.headers.set("Retry-After", "5")
             cold.headers.set("Refresh", "5")
             return _no_store(cold^)
-        if self.kind == QUEUE:
-            return queue_page(req, c, e)
-        if self.kind == QUEUE_POST:
-            return self._priorities(req, e)
-        if self.kind == ADD:
-            var repo = String(url_decode(req.query_param("repo")).strip())
-            if not valid_repo(repo):
-                return _see("/editor/spotlights")
-            return _see(String("/editor/spotlight/", repo))
-        if self.kind == EDIT:
-            return edit_page(req, c, e, self.jobs)
-        if self.kind == BLOGS:
-            return blogs_page(req, e)
-        if self.kind == BLOGS_POST:
-            return blogs_post(req, e)
-        return self._edit(req, c, e)
+        match self.kind:
+            case .queue:
+                return queue_page(req, c, e)
+            case .queue_post:
+                return self._priorities(req, e)
+            case .add:
+                var repo = String(url_decode(req.query_param("repo")).strip())
+                if not valid_repo(repo):
+                    return _see("/editor/spotlights")
+                return _see(String("/editor/spotlight/", repo))
+            case .edit:
+                return edit_page(req, c, e, self.jobs)
+            case .edit_post:
+                return self._edit(req, c, e)
+            case .blogs:
+                return blogs_page(req, e)
+            case .blogs_post:
+                return blogs_post(req, e)
+            case .login_form | .login | .logout:
+                raise Error("editor: a login route reached the signed-in routes")
 
     def _login(self, req: Request) raises -> Response:
         var f = form(req)

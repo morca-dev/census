@@ -198,41 +198,44 @@ def test_libraries_with_head_versions() raises:
     assert_equal(len(libs), 5)
     var seen = 0
     for ref l in libs:
-        if l.repo == "o/locked":
-            assert_equal(len(l.used_by), 2)
-            assert_equal(l.used_by[0], "o/guess")
-            assert_equal(l.declared_deps, 0)
-            assert_equal(len(l.depends_on), 0)
-            assert_equal(l.mojo_version, "1.1.0")
-            assert_equal(l.version_source, "pixi.lock")
-            assert_equal(l.version_estimate, "24.2")
-            seen += 1
-        elif l.repo == "o/old":
-            assert_equal(len(l.depends_on), 1)
-            assert_equal(l.depends_on[0], "o/locked")
-            assert_equal(l.declared_deps, 1)
-            assert_equal(l.mojo_version, "24.4.0")
-            assert_equal(l.version_source, "ci")
-            assert_equal(l.version_file, ".github/workflows/ci.yml")
-            assert_equal(l.tooling, "none")
-            seen += 1
-        elif l.repo == "o/guess":
-            assert_equal(len(l.depends_on), 1)
-            assert_equal(len(l.declared), 2)
-            assert_equal(l.mojo_version, "")
-            assert_equal(l.version_source, "")
-            assert_equal(l.version_estimate, "0.4")
-            seen += 1
-        elif l.repo == "o/unread":
-            assert_equal(len(l.used_by), 0)
-            assert_equal(l.mojo_version, "")
-            assert_equal(l.version_estimate, "")
-            seen += 1
-        elif l.repo == "o/unpinned":
-            # A pixi manifest that names no version: the README's is used.
-            assert_equal(l.mojo_version, "24.1")
-            assert_equal(l.declared_deps, -1)
-            seen += 1
+        match l.repo:
+            case "o/locked":
+                assert_equal(len(l.used_by), 2)
+                assert_equal(l.used_by[0], "o/guess")
+                assert_equal(l.declared_deps, 0)
+                assert_equal(len(l.depends_on), 0)
+                assert_equal(l.mojo_version, "1.1.0")
+                assert_equal(l.version_source, "pixi.lock")
+                assert_equal(l.version_estimate, "24.2")
+                seen += 1
+            case "o/old":
+                assert_equal(len(l.depends_on), 1)
+                assert_equal(l.depends_on[0], "o/locked")
+                assert_equal(l.declared_deps, 1)
+                assert_equal(l.mojo_version, "24.4.0")
+                assert_equal(l.version_source, "ci")
+                assert_equal(l.version_file, ".github/workflows/ci.yml")
+                assert_equal(l.tooling, "none")
+                seen += 1
+            case "o/guess":
+                assert_equal(len(l.depends_on), 1)
+                assert_equal(len(l.declared), 2)
+                assert_equal(l.mojo_version, "")
+                assert_equal(l.version_source, "")
+                assert_equal(l.version_estimate, "0.4")
+                seen += 1
+            case "o/unread":
+                assert_equal(len(l.used_by), 0)
+                assert_equal(l.mojo_version, "")
+                assert_equal(l.version_estimate, "")
+                seen += 1
+            case "o/unpinned":
+                # A pixi manifest that names no version: the README's is used.
+                assert_equal(l.mojo_version, "24.1")
+                assert_equal(l.declared_deps, -1)
+                seen += 1
+            case _:
+                pass
     assert_equal(seen, 5)
     var ov = b.finish(len(libs))
     # Detected: 1.1 (locked); pre-1.0 (old, unpinned); no-manifest (guess);

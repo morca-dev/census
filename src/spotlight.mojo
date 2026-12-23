@@ -389,16 +389,17 @@ def write_spotlight(user: String) raises -> Written:
         out.calls += 1
         out.input_tokens += a.input_tokens
         out.output_tokens += a.output_tokens
-        if a.error.byte_length() > 0:
-            out.error = a.error.copy()
-            continue
-        out.raw = a.text.copy()
-        try:
-            out.text = parse_text(a.text)
-            out.error = String()
-            return out^
-        except e:
-            out.error = String(e)
+        match a.reply:
+            case .failed(error):
+                out.error = error.copy()
+            case .content(content):
+                out.raw = content.copy()
+                try:
+                    out.text = parse_text(content)
+                    out.error = String()
+                    return out^
+                except e:
+                    out.error = String(e)
     return out^
 
 

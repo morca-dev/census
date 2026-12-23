@@ -25,7 +25,7 @@ file. So a week's first-parent commits are all of its changes.
 from std.os import getenv
 from std.os.path import isdir
 
-from command import STDERR_DROP, STDERR_MERGE, git
+from command import git
 from history import TAG_FORMAT, git_clone, git_net, git_timeout_ms, parse_tags, safe_repo
 from weekdigest import (
     MAX,
@@ -60,7 +60,7 @@ def _fetch(dir: String) raises -> Tuple[Int, String]:
     var args = git_net()
     for a in ["-C", dir, "fetch", "--quiet", "--filter=blob:none", "--tags", "origin", String("+HEAD:", HEAD_REF)]:
         args.append(String(a))
-    return git(args, git_timeout_ms(), STDERR_MERGE)
+    return git(args, git_timeout_ms(), .merge)
 
 
 def sync_clone(repo: String = REPO) raises -> String:
@@ -93,7 +93,7 @@ def _last_before(dir: String, seconds: Int64) raises -> String:
     history starts later."""
     var r = git(
         ["-C", dir, "rev-list", "-1", "--first-parent", String("--before=", _iso(seconds - 1)), HEAD_REF],
-        stderr=STDERR_DROP,
+        stderr=.drop,
     )
     if r[0] != 0:
         raise Error("git rev-list failed in ", dir)
@@ -108,7 +108,7 @@ def _show(dir: String, sha: String, file: String) raises -> String:
     var args = git_net()
     for a in ["-C", dir, "show", String(sha, ":", file)]:
         args.append(String(a))
-    var r = git(args, git_timeout_ms(), STDERR_DROP)
+    var r = git(args, git_timeout_ms(), .drop)
     if r[0] != 0:
         return String()
     return r[1]

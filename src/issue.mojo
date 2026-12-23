@@ -41,18 +41,19 @@ def html_text(s: String) -> String:
     """`s` with `&`, `<`, `>`, `"` and `'` escaped."""
     var out = String()
     for cp in s.codepoint_slices():
-        if cp == "&":
-            out += "&amp;"
-        elif cp == "<":
-            out += "&lt;"
-        elif cp == ">":
-            out += "&gt;"
-        elif cp == '"':
-            out += "&quot;"
-        elif cp == "'":
-            out += "&#39;"
-        else:
-            out += cp
+        match cp:
+            case "&":
+                out += "&amp;"
+            case "<":
+                out += "&lt;"
+            case ">":
+                out += "&gt;"
+            case '"':
+                out += "&quot;"
+            case "'":
+                out += "&#39;"
+            case _:
+                out += cp
     return out^
 
 

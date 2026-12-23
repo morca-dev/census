@@ -23,9 +23,15 @@ comptime KIT_FORM = "10325499"
 The page posts to it directly, as a plain HTML form styled like the site,
 rather than through Kit's embed script and styles; Kit then sends the
 confirmation email. Public, not a secret."""
-comptime ARCHIVE = 0
-comptime ONE = 1
-comptime FEED = 2
+enum WeeklyRoute:
+    """Which /weekly route a `WeeklySite` serves."""
+
+    case archive
+    """`/weekly`, every issue."""
+    case one
+    """`/weekly/:week`, one issue."""
+    case feed
+    """`/weekly/feed.xml`."""
 
 
 def _rfc822(micros: Int64) -> String:
@@ -226,8 +232,7 @@ struct WeeklySite(Copyable, Handler):
 
     var cache: Int
     """The address of the `Swap[Cache]`, which lives as long as the process."""
-    var kind: Int
-    """`ARCHIVE`, `ONE` or `FEED`."""
+    var kind: WeeklyRoute
 
     def serve(self, req: Request) raises -> Response:
         ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=self.cache)[]
@@ -239,11 +244,12 @@ struct WeeklySite(Copyable, Handler):
             cold.headers.set("Cache-Control", "no-store")
             return cold^
         var resp: Response
-        if self.kind == FEED:
-            resp = weekly_feed(c)
-        elif self.kind == ONE:
-            resp = weekly_issue_page(req, c)
-        else:
-            resp = weekly_page(req, c)
+        match self.kind:
+            case .feed:
+                resp = weekly_feed(c)
+            case .one:
+                resp = weekly_issue_page(req, c)
+            case .archive:
+                resp = weekly_page(req, c)
         resp.headers.set("Cache-Control", EDGE_CACHE if resp.status == 200 else "no-store")
         return resp^

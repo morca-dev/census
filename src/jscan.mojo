@@ -268,23 +268,26 @@ def scan_event(b: Span[UInt8, _], line: Range) -> EventFields:
         i = _skip_value_fast(b, i, end)
         var v = Range(vs, i)
         var klen = ke - ks - 2
-        if klen == 2:
-            if not out.id.found() and _is(b, ks, ke, "id"):
-                out.id = v
-        elif klen == 4:
-            if not out.type.found() and _is(b, ks, ke, "type"):
-                out.type = v
-            elif not repo.found() and _is(b, ks, ke, "repo"):
-                repo = v
-        elif klen == 5:
-            if not actor.found() and _is(b, ks, ke, "actor"):
-                actor = v
-        elif klen == 7:
-            if not out.payload.found() and _is(b, ks, ke, "payload"):
-                out.payload = v
-        elif klen == 10:
-            if not out.created_at.found() and _is(b, ks, ke, "created_at"):
-                out.created_at = v
+        match klen:
+            case 2:
+                if not out.id.found() and _is(b, ks, ke, "id"):
+                    out.id = v
+            case 4:
+                if not out.type.found() and _is(b, ks, ke, "type"):
+                    out.type = v
+                elif not repo.found() and _is(b, ks, ke, "repo"):
+                    repo = v
+            case 5:
+                if not actor.found() and _is(b, ks, ke, "actor"):
+                    actor = v
+            case 7:
+                if not out.payload.found() and _is(b, ks, ke, "payload"):
+                    out.payload = v
+            case 10:
+                if not out.created_at.found() and _is(b, ks, ke, "created_at"):
+                    out.created_at = v
+            case _:
+                pass
     if repo.found():
         out.repo_name = field(b, repo, "name")
     if actor.found():

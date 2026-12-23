@@ -59,45 +59,48 @@ def main() raises:
     var gz = f.read_bytes(stat(path).st_size)
     f^.close()
     var rows = 0
-    if mode == "gunzip":
-        var r = GzipReader(CHUNK * 2)
-        while True:
-            var st = r.run(Span(gz), True, len(r) + CHUNK)
-            rows += len(r)  # bytes, for this stage
-            _ = r.compact(len(r))
-            if st == InflateStatus.FINISHED:
-                break
-    elif mode == "parse" or mode == "index" or mode == "sort":
-        var sink = Drop(mode == "sort")
-        var index = HourIndex()
-        _ = decode_index(Whole(Span(gz)), sink, index, mode != "parse")
-        rows = sink.rows
-    elif mode == "write" or mode == "full":
-        var w = TableWriter(load_dataset(EVENTS))
-        var index = HourIndex()
-        _ = decode_index(Whole(Span(gz)), w, index, True)
-        var out = w^.finish()
-        rows = out.rows
-        if mode == "full":
+    match mode:
+        case "gunzip":
+            var r = GzipReader(CHUNK * 2)
+            while True:
+                var st = r.run(Span(gz), True, len(r) + CHUNK)
+                rows += len(r)  # bytes, for this stage
+                _ = r.compact(len(r))
+                if st == InflateStatus.FINISHED:
+                    break
+        case "parse" | "index" | "sort":
+            var sink = Drop(mode == "sort")
+            var index = HourIndex()
+            _ = decode_index(Whole(Span(gz)), sink, index, mode != "parse")
+            rows = sink.rows
+        case "write" | "full":
+            var w = TableWriter(load_dataset(EVENTS))
+            var index = HourIndex()
+            _ = decode_index(Whole(Span(gz)), w, index, True)
+            var out = w^.finish()
+            rows = out.rows
+            if mode == "full":
+                _ = write_index(
+                    index,
+                    load_dataset(CANDIDATES),
+                    load_dataset(REPO_HOUR),
+                    load_dataset(GH_RELEASES),
+                )
+        case "noevents":
+            var none = NoRows()
+            var index = HourIndex()
+            _ = decode_index(Whole(Span(gz)), none, index, True, keep_rows=False)
+            rows = index.events
             _ = write_index(
                 index,
                 load_dataset(CANDIDATES),
                 load_dataset(REPO_HOUR),
                 load_dataset(GH_RELEASES),
             )
-    elif mode == "noevents":
-        var none = NoRows()
-        var index = HourIndex()
-        _ = decode_index(Whole(Span(gz)), none, index, True, keep_rows=False)
-        rows = index.events
-        _ = write_index(
-            index,
-            load_dataset(CANDIDATES),
-            load_dataset(REPO_HOUR),
-            load_dataset(GH_RELEASES),
-        )
-    elif mode != "read":
-        raise Error("hour_memory: unknown stage ", mode)
+        case _ if mode != "read":
+            raise Error("hour_memory: unknown stage ", mode)
+        case _:
+            pass
     print(
         mode,
         "gz_mb",

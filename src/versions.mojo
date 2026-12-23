@@ -348,14 +348,15 @@ def pyproject_tables(text: String, mut f: ToolFiles):
             if rest.startswith(t):
                 var after = rest[byte = t.byte_length() :]
                 if after.startswith("]") or after.startswith("."):
-                    if t == "pixi":
-                        f.pyproject_pixi = True
-                    elif t == "uv":
-                        f.pyproject_uv = True
-                    elif t == "poetry":
-                        f.pyproject_poetry = True
-                    else:
-                        f.pyproject_pdm = True
+                    match t:
+                        case "pixi":
+                            f.pyproject_pixi = True
+                        case "uv":
+                            f.pyproject_uv = True
+                        case "poetry":
+                            f.pyproject_poetry = True
+                        case _:
+                            f.pyproject_pdm = True
 
 
 def pylock_version(text: String) -> String:
