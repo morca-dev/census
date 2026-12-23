@@ -1,0 +1,97 @@
+# Releasing the census
+
+A release is checked on **beta** (the `orca-dev` stack: orca-beta.mojourney.dev
+and beta.mojourney.dev), then promoted to production. Beta exists **only for
+a release**: its server is made just before and deleted once production runs
+the new tag. Its Postgres stays on the `orca-dev-data` Volume and its tables in
+the `orca-dev-warehouse` bucket, so each release's beta starts where the last
+one stopped, on a fresh OS install, and between releases only the Volume and
+bucket are billed.
+
+The deploy scripts are morca's `deploy/hetzner` (the `morca-hetzner-<version>`
+package; [morca's docs/hetzner.md](https://github.com/morca-dev/morca/blob/main/docs/hetzner.md)),
+at least the version the image's `dev.morca.hetzner-min` label names. Beta's
+settings are `ops-secrets/dev/hetzner.env`; run them where its hcloud context
+(`orca-dev`) and its SOPS key are.
+
+```sh
+export HETZNER_ENV=$HOME/dev/morca-dev/ops-secrets/dev/hetzner.env   # beta, in this shell only
+```
+
+## 1. The release PR
+
+```sh
+sh scripts/changelog.sh X.Y.Z      # changes/ into CHANGELOG.md and upgrade.toml
+gh pr create --label no-changelog   # the label, or the fragment check fails
+```
+
+Merge it once CI is green, then tag its merge commit `vX.Y.Z` (annotated). The
+tag's CI pushes `ghcr.io/morca-dev/census:X.Y.Z` and makes the GitHub release.
+
+## 2. Bring beta up, at production's tag
+
+`MORCA_TAG` in `ops-secrets/dev/hetzner.env` must be the tag beta ran last,
+which is production's: a new server starts that image on the database it
+left (a value given on the command line doesn't count: the file sets it).
+Step 5 keeps it so; check it first.
+
+```sh
+./up.sh --dry-run   # every command names orca-dev
+./up.sh
+```
+
+On the existing Volume `up.sh` needs no restore and no `morca user add`: the
+database, users and registered pipelines are the last release's. It makes
+the server (cloud-init mounts the Volume; it is never formatted again),
+writes the settings and secrets, and starts the stack. Starting at
+production's tag first means the next step is the upgrade production will
+make. Wait for `up: done` and for
+`curl -s -o /dev/null -w '%{http_code}\n' https://orca-beta.mojourney.dev/healthz`
+to say 200 (the Cloudflare tunnel doesn't depend on the server's address).
+
+If the Volume is gone, `up.sh --restore latest` makes a new one from the
+last backup in Object Storage.
+
+## 3. Deploy the release on beta and check it
+
+```sh
+./deploy.sh --yes X.Y.Z < /dev/null   # --yes runs the "After deploying" steps
+```
+
+Then the release check list in morca's docs/hetzner.md ("A dev stack"):
+`check: all ok`, `morca-stack status`, the pipelines registered, the console
+answering, a manual run per changed pipeline, and `CANARY` set in
+`hetzner.env` for the partitions the release touches. Beta has been down
+since the last release, so its pipelines start far behind: judge the canary
+partitions and the manual runs, not how current the data is.
+
+## 4. Promote to production
+
+From production's settings, which only the user's laptop can decrypt (the
+user runs this):
+
+```sh
+export HETZNER_ENV=$HOME/dev/morca-dev/ops-secrets/prod/hetzner.env
+./promote.sh --from $HOME/dev/morca-dev/ops-secrets/dev/hetzner.env
+```
+
+`promote.sh` asks beta for its last check (`morca-stack checked`), so beta must
+still be up here.
+
+## 5. Delete beta's server
+
+Once production runs `X.Y.Z` and its check passed, record the tag beta's
+database is at, then delete the server:
+
+```sh
+# in ops-secrets: dev/hetzner.env's MORCA_TAG=X.Y.Z, committed and pushed
+export HETZNER_ENV=$HOME/dev/morca-dev/ops-secrets/dev/hetzner.env
+./down.sh --yes
+hcloud --context orca-dev server list   # orca-dev is gone; orca-dev-data stays
+```
+
+`down.sh` without `--all`: never delete the Volume, which is beta's database.
+If the release has to be rolled back, bring beta up again (step 2) to try the
+fix before promoting it.
+
+Tell the other sessions when beta goes up and when it's deleted.
