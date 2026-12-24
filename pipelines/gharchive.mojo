@@ -1,7 +1,9 @@
 """Loads each day of GH Archive and builds the candidates, repo_hour and
 releases tables from it.
 
-Daily from 2023-01-01, at 03:00 UTC for the day before. A day's step fans
+Daily from 2023-01-01, at 03:00 UTC for the day before. An hour the archive
+never published is skipped and recorded in gharchive.missing_hours, from
+which gharchive_gaps loads the day again if it appears. A day's step fans
 its hours out as dista tasks, at most `GHARCHIVE_PARALLEL` (default 16: 4 instances of 4 worker processes) at a time. A
 task streams its hour in on a reader thread while it gunzips and parses
 what has arrived, a window at a time, and writes the Parquet data files
@@ -45,12 +47,16 @@ than `HOUR_MEMORY_MB`, so a run about 300 + 200 * `GHARCHIVE_PARALLEL` MB. The s
 the pipeline's `registry_hash` (and its lineage) is the same either way: a
 declared write the step doesn't make fails nothing.
 
-GH Archive never published a few hours, such as 2025-06-12's 17:00. A 404
-for an hour that ended more than `GHARCHIVE_MISSING_AFTER_HOURS` (48) ago is
-such a gap (`events.hour_overdue`): with the events off the day is loaded
-without it and the log names it; a 404 for a more recent hour still fails
-the day, since it may only be late. With the events on, a gap fails the day
-too, because a retry finds the committed hours by their position (#77).
+The archive never published a few hours, such as 2025-06-12's 17:00. A 404
+is such a gap when the hour ended more than `GHARCHIVE_MISSING_AFTER_HOURS`
+(48) ago (`events.hour_overdue`) or when the archive has one of the three
+hours after it (`gaps.passed_over`): with the events off the day is loaded
+without it, and the hour goes into `gharchive.missing_hours`, from which
+gharchive_gaps loads the day again if the file appears. Any other 404 fails
+the day, since the file may only be late, and so do more than three recent
+gaps in a day (`gaps.MAX_RECENT_GAPS`), an outage. With the events on, a gap
+fails the day too, because a retry finds the committed hours by their
+position (#77).
 
 From the day `GHARCHIVE_OPENDIGGER_FROM` on (unset: none) the hours come
 from OpenDigger's archive (https://github.com/igrigorik/gharchive.org/issues/323),
@@ -73,19 +79,21 @@ from dista import ObjectRef, Task, Task2
 from morca.civil import now
 from morca import Cron, Ctx, Daily, Day, Mapped, Pipeline, Step, Tasks, morca_main
 from morca.tables import DataFiles as FileEntries
-from morca.tables import Table, ensure_table, find_commit, load_dataset
+from morca.tables import Table, append, ensure_table, find_commit, load_dataset
 
 from datafiles import DataFiles
 from daymerge import merge_groups, merge_job, merge_repo_hour
 from days import days_of
 from eventrows import HOUR_INDEX_MEMORY_MB, HOUR_MEMORY_MB
 from events import fetch_hour, hour_overdue, hour_url, keep_events, not_found, parse_hours
+from gaps import MAX_RECENT_GAPS, MISSING, MissingHour, missing_batch, passed_over
 from hourindex import IndexFiles, write_marker
 from indexing import commit_day, commit_hour, committed_hours, day_files
 from lake import (
     CANDIDATES,
     EVENTS,
     GH_RELEASES,
+    MISSING_HOURS,
     REPO_HOUR,
     candidates_schema,
     candidates_spec,
@@ -95,6 +103,7 @@ from lake import (
     gh_releases_schema,
     gh_releases_spec,
     index_properties,
+    missing_hours_schema,
     repo_hour_properties,
     repo_hour_schema,
     repo_hour_spec,
@@ -107,8 +116,9 @@ def hour_task(day: String, hour: Int) raises -> DataFiles:
     rows, uncommitted.
     The event files and the hour's three index files come back as entries
     (`DataFiles`), which the step commits; nothing else crosses back. With
-    `GHARCHIVE_EVENTS=off` there are no event files. An hour GH Archive
-    never published comes back empty with `missing` set (`hour_overdue`)."""
+    `GHARCHIVE_EVENTS=off` there are no event files. An hour the archive
+    never published comes back empty with `missing` set (`hour_overdue`,
+    `passed_over`)."""
     try:
         var events = Optional[Table]()
         if keep_events():
@@ -123,7 +133,9 @@ def hour_task(day: String, hour: Int) raises -> DataFiles:
         )
     except e:
         var err = String(e)
-        if not_found(err) and hour_overdue(day, hour, Int(now())):
+        if not_found(err) and (
+            hour_overdue(day, hour, Int(now())) or passed_over(day, hour)
+        ):
             var gone = DataFiles()
             gone.missing = True
             return gone^
@@ -155,12 +167,20 @@ def _marker_if_empty(
 
 
 def load_day(mut ctx: Ctx, d: Day) raises -> Int64:
+    """`load`, with the hours the archive has no file for recorded in
+    `gharchive.missing_hours`."""
+    return load(ctx, d, True)
+
+
+def load(mut ctx: Ctx, d: Day, record: Bool) raises -> Int64:
     """Loads one day of GH Archive into the candidates, repo_hour and
     releases tables, and into the events when they are kept. Hours are read
     on workers, `window` at a time, and committed here in hour order.
     Returns the number of events committed by this attempt (a retry that
     skipped hours counts only the rest); with `GHARCHIVE_EVENTS=off`, the
-    number of events it parsed into the index."""
+    number of events it parsed into the index. `record` adds the hours the
+    archive has no file for to `gharchive.missing_hours`; gharchive_gaps,
+    which loads a day again for them, keeps those rows itself."""
     var day = String(d)
     var hours = parse_hours(getenv("GHARCHIVE_HOURS"))
     var props = index_properties()
@@ -289,21 +309,21 @@ def load_day(mut ctx: Ctx, d: Day) raises -> Int64:
         if next < len(hours):
             refs.append(rt.remote[Hour](day, hours[next]))
             next += 1
-        # An hour GH Archive never published (#77): with the events off the
+        # An hour the archive never published (#77): with the events off the
         # day goes on without it, its index files left empty. With them on
         # every hour is one snapshot of the events and a retry counts the
         # committed hours by position, so a gap there still fails the day.
         if got.missing:
             if keep:
                 raise Error(
-                    day, " hour ", hours[i], ": GH Archive has no file for",
+                    day, " hour ", hours[i], ": the archive has no file for",
                     " it (HTTP 404), and with GHARCHIVE_EVENTS=on every hour",
                     " is one snapshot of the events; load the day with",
                     " GHARCHIVE_EVENTS=off",
                 )
             missing.append(hours[i])
             ctx.log(String(
-                day, " hour ", hours[i], ": GH Archive has no file for it",
+                day, " hour ", hours[i], ": the archive has no file for it",
                 " (HTTP 404, ", hour_url(day, hours[i]), "); the day goes on",
                 " without it",
             ))
@@ -353,15 +373,36 @@ def load_day(mut ctx: Ctx, d: Day) raises -> Int64:
         if fail_after > 0 and ctx.attempt <= 1 and i + 1 == fail_after:
             raise Error(day, ": GHARCHIVE_FAIL_AFTER=", fail_after)
 
+    var recent = 0
+    for h in missing:
+        if not hour_overdue(day, h, Int(now())):
+            recent += 1
+    if recent > MAX_RECENT_GAPS:
+        raise Error(
+            day, ": the archive has no file for ", recent,
+            " recent hours (HTTP 404); a day is loaded without at most ",
+            MAX_RECENT_GAPS,
+        )
     if len(missing) > 0:
         var names = String()
         for h in missing:
             names.write(", " if names else "", h)
         ctx.log(String(
             day, ": loaded without ", len(missing), " hour",
-            "s" if len(missing) > 1 else "", " GH Archive never published (",
+            "s" if len(missing) > 1 else "", " the archive never published (",
             names, ")",
         ))
+        # Before the index commits: an attempt after them fetches nothing,
+        # so it wouldn't know which hours were missing.
+        if record:
+            var gaps_t = ensure_table(ctx, MISSING_HOURS, missing_hours_schema())
+            var at = now() * 1_000_000
+            var gone = List[MissingHour]()
+            for h in missing:
+                gone.append(MissingHour(
+                    days_of(day), h, hour_url(day, h), MISSING, Int64(at), 0
+                ))
+            _ = append(ctx, gaps_t, [missing_batch(gone)])
 
     # One commit a day to each index table, all 24 hours' files in hour order.
     var t1 = perf_counter_ns()
@@ -443,7 +484,7 @@ comptime LoadDay = Step[
     load_day,
     Mapped,
     retries=2,
-    writes=[EVENTS, CANDIDATES, REPO_HOUR, GH_RELEASES],
+    writes=[EVENTS, CANDIDATES, REPO_HOUR, GH_RELEASES, MISSING_HOURS],
 ]
 # `Daily["2023-01-01"]` makes the partitions days from that date; the `Cron`
 # schedule fires the day's run, and the pipeline is not a sensor, so it is the

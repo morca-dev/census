@@ -70,6 +70,12 @@ fill_lag = "4h"
 # is loaded again by hand. A day is about 12 GB to download (GH Archive's: 0.1).
 env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "off", GHARCHIVE_OPENDIGGER_FROM = "2026-09-07" }
 
+[pipelines.gharchive_gaps]
+# Loads a day again when an hour it was loaded without is published
+# (census #323), with gharchive's step, so with gharchive's settings.
+memory_gb = "auto..6"
+env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "off", GHARCHIVE_OPENDIGGER_FROM = "2026-09-07" }
+
 [pipelines.gharchive_index]
 # Paused on the server: with GHARCHIVE_EVENTS off it has no new raw events to
 # index; it only covers days whose events were kept.

@@ -70,6 +70,10 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   table gets one row for no repository (`repo = ""`), since a snapshot needs
   a data file. `GHARCHIVE_EVENTS=off` keeps the three tables and drops the
   events ("Without the events" below).
+- **`pipelines/gharchive_gaps.mojo`**: a sensor on `gharchive.missing_hours`,
+  the hours gharchive loaded a day without because the archive had no file
+  for them. It looks for each until it appears, then loads the day again
+  ("Missing hours" below).
 - **`pipelines/gharchive_index.mojo`**: a one-off that fills those three
   tables for days loaded before gharchive wrote them, reading each hour of
   `gharchive.events` once (`morca backfill gharchive_index <days>`).
@@ -482,7 +486,8 @@ transient failure is tried again with exponential backoff and jitter (1 s,
 2 s, 4 s ... up to 30 s, each between half and all of that; a 429's or 503's
 `Retry-After` instead). Each retry prints a `retry:` line in the worker's
 log. A download that stops mid-body resumes from the byte it stopped at
-(`Range`). A 404 (an hour not yet published) and a repository that is gone
+(`Range`). A 404 (an hour not yet published, or one that never was: "Missing
+hours" below) and a repository that is gone
 or private are not retried; a repository whose clone still fails is logged
 as failed for that run, and mojo_versions keeps its old row. The settings,
 all in the environment (morca.toml's `env`):
@@ -493,7 +498,8 @@ all in the environment (morca.toml's `env`):
 | `GHARCHIVE_IDLE_SECONDS` | 30 | silence on a connection: a stalled read fails after it |
 | `GHARCHIVE_TIMEOUT_SECONDS` | 900 | an hour's download, every try and wait included (not the time the decoder holds it back) |
 | `GHARCHIVE_RETRIES` | 4 | retries after the first try |
-| `GHARCHIVE_MISSING_AFTER_HOURS` | 48 | a 404 for an hour that ended longer ago than this is a gap GH Archive will never fill: with `GHARCHIVE_EVENTS=off` the day is loaded without it (#77) |
+| `GHARCHIVE_MISSING_AFTER_HOURS` | 48 | a 404 for an hour that ended longer ago than this is a gap even when no later hour is published: with `GHARCHIVE_EVENTS=off` the day is loaded without it (#77) |
+| `GHARCHIVE_GAP_DAYS` | 14 | how long after it ended gharchive_gaps looks for a missing hour |
 | `GHARCHIVE_OPENDIGGER_FROM` | unset | the first day (`YYYY-MM-DD`) read from OpenDigger's archive instead of GH Archive; needs `GHARCHIVE_EVENTS=off` |
 | `GIT_TIMEOUT_SECONDS` | 600 | one clone (or a blobless clone's `git show`): its process group is killed after it |
 | `GIT_RETRIES` | 3 | retries of a clone after the first try |
@@ -501,6 +507,24 @@ all in the environment (morca.toml's `env`):
 
 `tests/test_fetch.mojo` checks them against a local server that stalls,
 fails and cuts connections (`tests/http_faults.py`, which needs `python3`).
+
+### Missing hours
+
+The archive sometimes never publishes an hour. With `GHARCHIVE_EVENTS=off`
+gharchive goes on without it when the archive has one of the next three
+hours, or when the hour ended more than `GHARCHIVE_MISSING_AFTER_HOURS` ago,
+and records it in `gharchive.missing_hours` (`day`, `hour`, `url`, `status`,
+`first_missed`, `settled_at`). Otherwise the file may only be late, and the
+day fails and is retried; so does a day with more than three recent hours
+missing.
+
+`pipelines/gharchive_gaps.mojo`, a sensor on that table, then looks for the
+file every 6 hours for two days and daily after that. When every missing hour
+of the day is there it loads the whole day again and marks them `filled`.
+After `GHARCHIVE_GAP_DAYS` it marks an hour `gave_up`. Until then the day's
+counts are low by that hour. A run that waits is `deferred`, which isn't a
+failure; to look at once, resume it in the UI. `scripts/test-gaps.sh` runs all
+of this against a small archive on this machine.
 
 ### Without the events
 

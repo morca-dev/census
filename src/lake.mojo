@@ -31,6 +31,7 @@ comptime DEP_NAMES = "mojo.dep_names"
 comptime CANDIDATES = "gharchive.candidates"
 comptime REPO_HOUR = "gharchive.repo_hour"
 comptime GH_RELEASES = "gharchive.releases"
+comptime MISSING_HOURS = "gharchive.missing_hours"
 comptime REPO_EMBEDDINGS = "mojo.repo_embeddings"
 comptime ISSUES = "mojo.issues"
 comptime LIVE_COMMITS = "mojo.live_commits"
@@ -369,6 +370,26 @@ def repo_hour_schema() raises -> Schema:
 
 def gh_releases_schema() raises -> Schema:
     return Schema.parse(GH_RELEASES_SCHEMA)
+
+
+comptime MISSING_HOURS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"day","required":true,"type":"date"},'
+    '{"id":2,"name":"hour","required":true,"type":"int"},'
+    '{"id":3,"name":"url","required":true,"type":"string"},'
+    '{"id":4,"name":"status","required":true,"type":"string"},'
+    '{"id":5,"name":"first_missed","required":true,"type":"timestamptz"},'
+    '{"id":6,"name":"settled_at","required":false,"type":"timestamptz"}]}'
+)
+"""The hours a day was loaded without because the archive had no file for
+them (`gaps`): `status` is `missing` when gharchive adds the row, and
+gharchive_gaps makes it `filled` (the file appeared and the day was loaded
+again) or `gave_up`, at `settled_at`. A day loaded again before that can
+have two rows for an hour; gharchive_gaps leaves one."""
+
+
+def missing_hours_schema() raises -> Schema:
+    return Schema.parse(MISSING_HOURS_SCHEMA)
 
 
 def index_properties() -> Dict[String, String]:
