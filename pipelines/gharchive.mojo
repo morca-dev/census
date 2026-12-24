@@ -86,7 +86,7 @@ from daymerge import merge_groups, merge_job, merge_repo_hour
 from days import days_of
 from eventrows import HOUR_INDEX_MEMORY_MB, HOUR_MEMORY_MB
 from events import fetch_hour, hour_overdue, hour_url, keep_events, not_found, parse_hours
-from gaps import MAX_RECENT_GAPS, MISSING, MissingHour, missing_batch, passed_over
+from gaps import MAX_RECENT_GAPS, MissingHour, missing_batch, passed_over
 from hourindex import IndexFiles, write_marker
 from indexing import commit_day, commit_hour, committed_hours, day_files
 from lake import (
@@ -180,7 +180,7 @@ def load(mut ctx: Ctx, d: Day, record: Bool) raises -> Int64:
     skipped hours counts only the rest); with `GHARCHIVE_EVENTS=off`, the
     number of events it parsed into the index. `record` adds the hours the
     archive has no file for to `gharchive.missing_hours`; gharchive_gaps,
-    which loads a day again for them, keeps those rows itself."""
+    which loads a day again for them, senses that table and so can't write it."""
     var day = String(d)
     var hours = parse_hours(getenv("GHARCHIVE_HOURS"))
     var props = index_properties()
@@ -400,7 +400,7 @@ def load(mut ctx: Ctx, d: Day, record: Bool) raises -> Int64:
             var gone = List[MissingHour]()
             for h in missing:
                 gone.append(MissingHour(
-                    days_of(day), h, hour_url(day, h), MISSING, Int64(at), 0
+                    days_of(day), h, hour_url(day, h), Int64(at)
                 ))
             _ = append(ctx, gaps_t, [missing_batch(gone)])
 

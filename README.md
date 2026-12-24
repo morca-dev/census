@@ -513,16 +513,17 @@ fails and cuts connections (`tests/http_faults.py`, which needs `python3`).
 The archive sometimes never publishes an hour. With `GHARCHIVE_EVENTS=off`
 gharchive goes on without it when the archive has one of the next three
 hours, or when the hour ended more than `GHARCHIVE_MISSING_AFTER_HOURS` ago,
-and records it in `gharchive.missing_hours` (`day`, `hour`, `url`, `status`,
-`first_missed`, `settled_at`). Otherwise the file may only be late, and the
+and records it in `gharchive.missing_hours` (`day`, `hour`, `url`,
+`missed_at`). Otherwise the file may only be late, and the
 day fails and is retried; so does a day with more than three recent hours
 missing.
 
 `pipelines/gharchive_gaps.mojo`, a sensor on that table, then looks for the
 file every 6 hours for two days and daily after that. When every missing hour
-of the day is there it loads the whole day again and marks them `filled`.
-After `GHARCHIVE_GAP_DAYS` it marks an hour `gave_up`. Until then the day's
-counts are low by that hour. A run that waits is `deferred`, which isn't a
+of the day is there it loads the whole day again, and after
+`GHARCHIVE_GAP_DAYS` it gives up; `gharchive.settled_hours` gets a row per hour
+either way (`filled`, `gave_up`). Until then the day's counts are low by that
+hour. A run that waits is `deferred`, which isn't a
 failure; to look at once, resume it in the UI. `scripts/test-gaps.sh` runs all
 of this against a small archive on this machine.
 

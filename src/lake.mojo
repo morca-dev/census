@@ -32,6 +32,7 @@ comptime CANDIDATES = "gharchive.candidates"
 comptime REPO_HOUR = "gharchive.repo_hour"
 comptime GH_RELEASES = "gharchive.releases"
 comptime MISSING_HOURS = "gharchive.missing_hours"
+comptime SETTLED_HOURS = "gharchive.settled_hours"
 comptime REPO_EMBEDDINGS = "mojo.repo_embeddings"
 comptime ISSUES = "mojo.issues"
 comptime LIVE_COMMITS = "mojo.live_commits"
@@ -377,19 +378,32 @@ comptime MISSING_HOURS_SCHEMA = (
     '{"id":1,"name":"day","required":true,"type":"date"},'
     '{"id":2,"name":"hour","required":true,"type":"int"},'
     '{"id":3,"name":"url","required":true,"type":"string"},'
-    '{"id":4,"name":"status","required":true,"type":"string"},'
-    '{"id":5,"name":"first_missed","required":true,"type":"timestamptz"},'
-    '{"id":6,"name":"settled_at","required":false,"type":"timestamptz"}]}'
+    '{"id":4,"name":"missed_at","required":true,"type":"timestamptz"}]}'
 )
-"""The hours a day was loaded without because the archive had no file for
-them (`gaps`): `status` is `missing` when gharchive adds the row, and
-gharchive_gaps makes it `filled` (the file appeared and the day was loaded
-again) or `gave_up`, at `settled_at`. A day loaded again before that can
-have two rows for an hour; gharchive_gaps leaves one."""
+"""The hours gharchive loaded a day without because the archive had no file
+for them (`gaps`), a row each time it did. What came of each is in
+`gharchive.settled_hours`."""
 
 
 def missing_hours_schema() raises -> Schema:
     return Schema.parse(MISSING_HOURS_SCHEMA)
+
+
+comptime SETTLED_HOURS_SCHEMA = (
+    '{"schema-id":0,"type":"struct","fields":['
+    '{"id":1,"name":"day","required":true,"type":"date"},'
+    '{"id":2,"name":"hour","required":true,"type":"int"},'
+    '{"id":3,"name":"status","required":true,"type":"string"},'
+    '{"id":4,"name":"settled_at","required":true,"type":"timestamptz"}]}'
+)
+"""What gharchive_gaps made of the rows of `gharchive.missing_hours`:
+`filled` (the file appeared and the day was loaded again) or `gave_up`. An
+hour without a row here after its `missed_at` is still looked for. A table of
+its own, because a sensor can't write the table it senses."""
+
+
+def settled_hours_schema() raises -> Schema:
+    return Schema.parse(SETTLED_HOURS_SCHEMA)
 
 
 def index_properties() -> Dict[String, String]:

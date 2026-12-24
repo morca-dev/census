@@ -1,5 +1,6 @@
 """The hours the archive has no file for: when gharchive goes on without one,
-and the rows of `gharchive.missing_hours` that gharchive_gaps works from.
+and the rows of `gharchive.missing_hours` and `gharchive.settled_hours` that
+gharchive_gaps works from.
 
 A 404 is a gap rather than a file that is late when the hour ended long ago
 (`events.hour_overdue`) or when the archive went on without it: one of the
@@ -13,7 +14,7 @@ from cols import col, i32_at, i64_at, str_at
 from days import day_text, days_of
 from events import hour_url
 from fetch import head_status
-from lake import add_ts_or_null, missing_hours_schema
+from lake import missing_hours_schema, settled_hours_schema
 from retry import env_int
 
 comptime LOOK_AHEAD = 3
@@ -23,7 +24,6 @@ comptime MAX_RECENT_GAPS = 3
 """The most recent hours a day is loaded without. More is an outage of the
 archive, and the day fails, which alerts."""
 
-comptime MISSING = "missing"
 comptime FILLED = "filled"
 comptime GAVE_UP = "gave_up"
 
@@ -80,11 +80,19 @@ struct MissingHour(Copyable, Movable):
     """Days since 1970-01-01."""
     var hour: Int
     var url: String
+    var missed_at: Int64
+    """Microseconds."""
+
+
+@fieldwise_init
+struct SettledHour(Copyable, Movable):
+    """A row of `gharchive.settled_hours`."""
+
+    var day: Int64
+    var hour: Int
     var status: String
-    var first_missed: Int64
-    """Microseconds, as `settled_at`."""
+    """`FILLED` or `GAVE_UP`."""
     var settled_at: Int64
-    """0 while `status` is `missing`."""
 
 
 def missing_batch(rows: List[MissingHour]) raises -> RecordBatch:
@@ -94,9 +102,7 @@ def missing_batch(rows: List[MissingHour]) raises -> RecordBatch:
         b.add_int(c[0], m.day)
         b.add_int(c[1], Int64(m.hour))
         b.add_str(c[2], m.url)
-        b.add_str(c[3], m.status)
-        b.add_int(c[4], m.first_missed)
-        add_ts_or_null(b, c[5], m.settled_at)
+        b.add_int(c[3], m.missed_at)
     return b^.build()
 
 
@@ -105,48 +111,56 @@ def missing_rows(batch: RecordBatch) raises -> List[MissingHour]:
     var iday = col(batch, "day")
     var ihour = col(batch, "hour")
     var iurl = col(batch, "url")
-    var istatus = col(batch, "status")
-    var ifirst = col(batch, "first_missed")
-    var isettled = col(batch, "settled_at")
+    var iat = col(batch, "missed_at")
     for r in range(batch.num_rows):
         out.append(MissingHour(
             i32_at(batch.column(iday), r), Int(i32_at(batch.column(ihour), r)),
-            str_at(batch.column(iurl), r), str_at(batch.column(istatus), r),
-            i64_at(batch.column(ifirst), r), i64_at(batch.column(isettled), r),
+            str_at(batch.column(iurl), r), i64_at(batch.column(iat), r),
         ))
     return out^
 
 
-def open_hours(rows: List[MissingHour], day: Int64) -> List[MissingHour]:
-    """The day's hours with a `missing` row, one each, with the earliest
-    `first_missed` any of the hour's rows has."""
-    var out = List[MissingHour]()
-    for ref m in rows:
-        if m.day != day or m.status != MISSING:
-            continue
-        var seen = False
-        for ref o in out:
-            if o.hour == m.hour:
-                seen = True
-        if not seen:
-            out.append(m.copy())
-    for ref o in out:
-        for ref m in rows:
-            if m.day == day and m.hour == o.hour:
-                o.first_missed = min(o.first_missed, m.first_missed)
+def settled_batch(rows: List[SettledHour]) raises -> RecordBatch:
+    var b = BatchBuilder(settled_hours_schema())
+    var c = b.roots.copy()
+    for ref s in rows:
+        b.add_int(c[0], s.day)
+        b.add_int(c[1], Int64(s.hour))
+        b.add_str(c[2], s.status)
+        b.add_int(c[3], s.settled_at)
+    return b^.build()
+
+
+def settled_rows(batch: RecordBatch) raises -> List[SettledHour]:
+    var out = List[SettledHour]()
+    var iday = col(batch, "day")
+    var ihour = col(batch, "hour")
+    var istatus = col(batch, "status")
+    var iat = col(batch, "settled_at")
+    for r in range(batch.num_rows):
+        out.append(SettledHour(
+            i32_at(batch.column(iday), r), Int(i32_at(batch.column(ihour), r)),
+            str_at(batch.column(istatus), r), i64_at(batch.column(iat), r),
+        ))
     return out^
 
 
-def settle(rows: List[MissingHour], settled: List[MissingHour]) -> List[MissingHour]:
-    """`rows` with each hour of `settled` in place of its rows."""
+def open_hours(
+    missing: List[MissingHour], settled: List[SettledHour], day: Int64
+) -> List[MissingHour]:
+    """The day's hours that were missed since they were last settled, one
+    row each."""
     var out = List[MissingHour]()
-    for ref m in rows:
-        var replaced = False
+    for ref m in missing:
+        if m.day != day:
+            continue
+        var done = False
         for ref s in settled:
-            if s.day == m.day and s.hour == m.hour:
-                replaced = True
-        if not replaced:
+            if s.day == day and s.hour == m.hour and s.settled_at >= m.missed_at:
+                done = True
+        for ref o in out:
+            if o.hour == m.hour:
+                done = True
+        if not done:
             out.append(m.copy())
-    for ref s in settled:
-        out.append(s.copy())
     return out^

@@ -56,6 +56,10 @@ run gap gap gharchive || fail "a day with a gap failed"
 says gap "loaded without 1 hour the archive never published (16)"
 [ "$(rows gap)" != "$(rows whole)" ] || fail "the gap's rows are there"
 
+MORCA_WAREHOUSE=$W/gap ./build/gharchive_gaps sense > "$W/sense.log" 2>&1 || fail "sense failed"
+says sense gharchive.missing_hours
+says sense "$DAY"
+
 echo "== gharchive_gaps waits for it"
 run wait gap gharchive_gaps && fail "the run didn't defer"
 says wait "deferred until"
