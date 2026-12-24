@@ -21,32 +21,39 @@ def issue_title(start: Int64) -> String:
     return String(TITLE, ": ", week_words(start))
 
 
-def issue_markdown(modular: String, ecosystem: String, spotlight: String = "") -> String:
+def issue_markdown(
+    modular: String, ecosystem: String, spotlight: String = "", blogs: String = ""
+) -> String:
     """The issue's body: the modular section (`draft.render_body`), the
-    spotlight (`spotlight.spotlight_markdown`) when the week has one, then
-    the ecosystem section (`ecosystem.ecosystem_markdown`)."""
+    spotlight (`spotlight.spotlight_markdown`) when the week has one, the
+    ecosystem section (`ecosystem.ecosystem_markdown`), then the blogs'
+    posts (`blogs.blogs_markdown`) when the week has some."""
     var out = String(modular.rstrip("\n"), "\n\n")
     if spotlight.byte_length() > 0:
         out += String(spotlight.rstrip("\n"), "\n\n")
-    return String(out, ecosystem.rstrip("\n"), "\n")
+    out += String(ecosystem.rstrip("\n"), "\n")
+    if blogs.byte_length() > 0:
+        out += String("\n", blogs.rstrip("\n"), "\n")
+    return out^
 
 
 def html_text(s: String) -> String:
     """`s` with `&`, `<`, `>`, `"` and `'` escaped."""
     var out = String()
     for cp in s.codepoint_slices():
-        if cp == "&":
-            out += "&amp;"
-        elif cp == "<":
-            out += "&lt;"
-        elif cp == ">":
-            out += "&gt;"
-        elif cp == '"':
-            out += "&quot;"
-        elif cp == "'":
-            out += "&#39;"
-        else:
-            out += cp
+        match cp:
+            case "&":
+                out += "&amp;"
+            case "<":
+                out += "&lt;"
+            case ">":
+                out += "&gt;"
+            case '"':
+                out += "&quot;"
+            case "'":
+                out += "&#39;"
+            case _:
+                out += cp
     return out^
 
 

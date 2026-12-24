@@ -17,7 +17,7 @@ trait GzInput:
         """Whether that is all of them."""
         ...
 
-    def view(self, n: Int) -> Span[UInt8, MutUntrackedOrigin]:
+    def view(self, n: Int) -> Span[UInt8, MutUnsafeUntrackedOrigin]:
         """The first `n` (at most `have()`) bytes."""
         ...
 
@@ -48,9 +48,9 @@ struct Whole(GzInput, Movable):
     def complete(self) raises -> Bool:
         return True
 
-    def view(self, n: Int) -> Span[UInt8, MutUntrackedOrigin]:
-        return Span[UInt8, MutUntrackedOrigin](
-            unsafe_ptr=Pointer[UInt8, MutUntrackedOrigin](
+    def view(self, n: Int) -> Span[UInt8, MutUnsafeUntrackedOrigin]:
+        return Span[UInt8, MutUnsafeUntrackedOrigin](
+            unsafe_ptr=Pointer[UInt8, MutUnsafeUntrackedOrigin](
                 unsafe_from_address=self.addr
             ),
             length=n,

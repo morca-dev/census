@@ -25,6 +25,7 @@ from search import url_encode
 from swap import Swap
 from weekly_issues import WeeklyIssue
 from console_weekly import archive_body, issue_body
+from console_overview import home_url, range_start
 
 
 def _unlisted() -> List[String]:
@@ -46,12 +47,13 @@ def _unlisted() -> List[String]:
         "/badge/{owner}/{name}/mojo.svg",
         "/badge/{owner}/{name}/mojo.json",
         "/mcp",  # the MCP server, POST only; /llms.txt names it apart (test_mcp)
-        # The spotlight editor, behind a login (test_console_editor).
+        # The spotlight and blogs editor, behind a login (test_console_editor).
         "/editor/login",
         "/editor/logout",
         "/editor/spotlights",
         "/editor/spotlight",
         "/editor/spotlight/{owner}/{name}",
+        "/editor/blogs",
     ]
 
 
@@ -713,6 +715,64 @@ def test_weekly_years() raises:
     var middle = issue_body(issues, 1)
     assert_true("rel=prev href='/weekly/2026-W51'" in middle)
     assert_true("rel=next href='/weekly/2027-W01'" in middle)
+
+
+def test_home_weekly_teaser() raises:
+    """The home page links to the latest issue, even before any repo."""
+    var r = _router_of(_cache())
+    var home = _body(_get(r, "/"))
+    assert_true(
+        "<a class=twim href='/weekly/2026-W50'><b>This Week in Mojo</b><span>Dec 7 to Dec 13, 2026</span>"
+        "<small>Mojo gets a &lt;faster&gt; dict.</small>" in home,
+        home,
+    )
+    assert_false("/weekly/2026-W49" in home)
+    var c = _cache()
+    c.weekly.clear()
+    assert_false("class=twim" in _body(_get(_router_of(c^), "/")))
+
+
+def test_growth_range() raises:
+    assert_equal(range_start(30, "3m"), 27)
+    assert_equal(range_start(30, "12m"), 18)
+    assert_equal(range_start(30, "all"), 0)
+    assert_equal(range_start(5, "12m"), 0)
+    assert_equal(home_url(False, "12m"), "/")
+    assert_equal(home_url(True, "12m"), "/?estimate=1")
+    assert_equal(home_url(False, "3m", "#growth"), "/?range=3m#growth")
+    assert_equal(home_url(True, "all"), "/?estimate=1&range=all")
+    # Twenty months of growth, 2024-01 to 2025-08.
+    var c = _cache()
+    c.ov.repos = len(c.libs)
+    for k in range(20):
+        var y = 2024 + k // 12
+        var mo = k % 12 + 1
+        c.ov.months.append(String(y, "-", "0" if mo < 10 else "", mo))
+        var v = Int64(k + 1)
+        c.ov.lines_series.append(v)
+        c.ov.repos_series.append(v)
+        c.ov.commits_series.append(v)
+        c.ov.tool_none.append(v)
+        c.ov.tool_magic.append(v)
+        c.ov.tool_pixi.append(v)
+        c.ov.tool_bazel.append(v)
+        c.ov.tool_python.append(v)
+    var r = _router_of(c^)
+    # By default, the last 12 months: 2024-09 and on.
+    var home = _body(_get(r, "/"))
+    assert_true("<h2 id=growth>Growth" in home)
+    assert_true("href='/?range=3m#growth'>Last 3 months</a>" in home)
+    assert_true("href='/#growth' aria-current=true>Last 12 months</a>" in home)
+    assert_true("2024-09 to 2025-08" in home and not "2024-08" in home)
+    # The estimate toggle keeps the range.
+    assert_true("href='/?estimate=1&amp;range=all'>Add an estimate" in _body(_get(r, "/?range=all")))
+    var all = _body(_get(r, "/?range=all"))
+    assert_true("2024-01 to 2025-08" in all and "aria-current=true>All</a>" in all)
+    var three = _body(_get(r, "/?range=3m"))
+    assert_true("2025-06 to 2025-08" in three and not "2025-05" in three)
+    # An unknown range is the default.
+    assert_true("aria-current=true>Last 12 months</a>" in _body(_get(r, "/?range=5y")))
+
 
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

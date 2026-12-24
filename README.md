@@ -70,6 +70,10 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   table gets one row for no repository (`repo = ""`), since a snapshot needs
   a data file. `GHARCHIVE_EVENTS=off` keeps the three tables and drops the
   events ("Without the events" below).
+- **`pipelines/gharchive_gaps.mojo`**: a sensor on `gharchive.missing_hours`,
+  the hours gharchive loaded a day without because the archive had no file
+  for them. It looks for each until it appears, then loads the day again
+  ("Missing hours" below).
 - **`pipelines/gharchive_index.mojo`**: a one-off that fills those three
   tables for days loaded before gharchive wrote them, reading each hour of
   `gharchive.events` once (`morca backfill gharchive_index <days>`).
@@ -274,9 +278,19 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   console counts them, a library without a description on GitHub with its
   README's first sentence (`src/readme.mojo`), into `digest.ecosystem`; `draft_issue` puts the two
   sections together as Markdown and HTML (`src/issue.mojo`) in
-  `digest.issues`. Scheduled for Mondays at 04:30 Pacific ("This Week in
+  `digest.issues`, with a Blogs section last when the followed blogs
+  published in the week (`digest.blog_posts`, below). Scheduled for Mondays at 04:30 Pacific ("This Week in
   Mojo" below). `tests/test_weekdigest.mojo`, `tests/test_draft.mojo` and
   `tests/test_issue.mojo` test it without git or the network.
+- **`pipelines/blog_feeds.mojo`**: daily partitions from 2026-12-21, at
+  04:00 Pacific (half an hour before weekly_digest on Mondays). It reads
+  the RSS 2.0 or Atom feed of each blog the editor follows (`src/blog_list.mojo`,
+  edited at `/editor/blogs`) and rewrites `digest.blog_posts` (one row per
+  post link: blog, title without the blog's name in front, date, description
+  as text, first seen, hidden) and `digest.blog_feeds` (each feed and what
+  its last read found) (`src/blogs.mojo`). A feed that fails (a 404, a
+  timeout, a page that isn't a feed) is logged and recorded as `failed`,
+  and the run goes on. `tests/test_blogs.mojo` tests it without the network.
 - **`bin/console.mojo`**: an overview (`/`: repos, commits and lines of
   Mojo with their change over 30 days, repos per Mojo version family,
   monthly curves from `mojo.commits`, adoption of the newest version,
@@ -426,12 +440,32 @@ so leave those out of it. With nothing left in the queue the run picks and
 writes one itself. The queue is one JSON file per library beside the warehouse
 (`s3://<bucket>/editor/spotlights/`, `src/spotlight_queue.mojo`).
 
+The issue ends with a Blogs section: the posts the followed blogs published
+in the week (Monday to Sunday UTC, as the rest of the issue), grouped by
+blog, each title linking to the post with its description cut to about 220
+characters (left out when it only repeats the title, as Modular's do). A
+week without posts has no section. blog_feeds reads the feeds daily at
+04:00 Pacific into `digest.blog_posts`; the blogs are Modular's
+(`https://www.modular.com/blog/rss.xml`) and morca's
+(`https://morca.dev/blog/rss.xml`) until the editor changes the list. On
+the console, `/editor/blogs`, behind the same login as the Spotlight
+pages, lists the feeds with what their last read found and adds, pauses,
+resumes or removes one (a paused feed isn't read and keeps its posts; a
+removed one's posts leave the issue), and lists the 60 newest posts, each
+of which can be hidden from the issue. A new feed's posts come with the
+next run, or at once with `morca backfill blog_feeds <today>`. The list
+and the hidden posts are two JSON files beside the spotlight queue
+(`s3://<bucket>/editor/blogs/feeds.json` and `hidden.json`,
+`src/blog_list.mojo`); weekly_digest reads the hidden ones itself, so a
+post hidden on Sunday is left out on Monday.
+
 By hand, weekly_digest drafts one or more weeks. It needs a Modular Cloud API key (console.modular.com); the clone of modular/modular (about
 100 MB without file contents) is kept in `WEEKLY_WORKDIR` and only fetched
 into on later runs:
 
 ```sh
 export MORCA_WAREHOUSE=$PWD/build/warehouse MODULAR_API_KEY=...
+pixi run ./build/blog_feeds run --partitions $(date +%F)   # the Blogs section's posts
 WEEKLY_DRAFTS_DIR=weekly pixi run ./build/weekly_digest run --partitions 2026-W46..2026-W49
 ```
 
@@ -452,7 +486,8 @@ transient failure is tried again with exponential backoff and jitter (1 s,
 2 s, 4 s ... up to 30 s, each between half and all of that; a 429's or 503's
 `Retry-After` instead). Each retry prints a `retry:` line in the worker's
 log. A download that stops mid-body resumes from the byte it stopped at
-(`Range`). A 404 (an hour not yet published) and a repository that is gone
+(`Range`). A 404 (an hour not yet published, or one that never was: "Missing
+hours" below) and a repository that is gone
 or private are not retried; a repository whose clone still fails is logged
 as failed for that run, and mojo_versions keeps its old row. The settings,
 all in the environment (morca.toml's `env`):
@@ -463,7 +498,8 @@ all in the environment (morca.toml's `env`):
 | `GHARCHIVE_IDLE_SECONDS` | 30 | silence on a connection: a stalled read fails after it |
 | `GHARCHIVE_TIMEOUT_SECONDS` | 900 | an hour's download, every try and wait included (not the time the decoder holds it back) |
 | `GHARCHIVE_RETRIES` | 4 | retries after the first try |
-| `GHARCHIVE_MISSING_AFTER_HOURS` | 48 | a 404 for an hour that ended longer ago than this is a gap GH Archive will never fill: with `GHARCHIVE_EVENTS=off` the day is loaded without it (#77) |
+| `GHARCHIVE_MISSING_AFTER_HOURS` | 48 | a 404 for an hour that ended longer ago than this is a gap even when no later hour is published: with `GHARCHIVE_EVENTS=off` the day is loaded without it (#77) |
+| `GHARCHIVE_GAP_DAYS` | 14 | how long after it ended gharchive_gaps looks for a missing hour |
 | `GHARCHIVE_OPENDIGGER_FROM` | unset | the first day (`YYYY-MM-DD`) read from OpenDigger's archive instead of GH Archive; needs `GHARCHIVE_EVENTS=off` |
 | `GIT_TIMEOUT_SECONDS` | 600 | one clone (or a blobless clone's `git show`): its process group is killed after it |
 | `GIT_RETRIES` | 3 | retries of a clone after the first try |
@@ -471,6 +507,25 @@ all in the environment (morca.toml's `env`):
 
 `tests/test_fetch.mojo` checks them against a local server that stalls,
 fails and cuts connections (`tests/http_faults.py`, which needs `python3`).
+
+### Missing hours
+
+The archive sometimes never publishes an hour. With `GHARCHIVE_EVENTS=off`
+gharchive goes on without it when the archive has one of the next three
+hours, or when the hour ended more than `GHARCHIVE_MISSING_AFTER_HOURS` ago,
+and records it in `gharchive.missing_hours` (`day`, `hour`, `url`,
+`missed_at`). Otherwise the file may only be late, and the
+day fails and is retried; so does a day with more than three recent hours
+missing.
+
+`pipelines/gharchive_gaps.mojo`, a sensor on that table, then looks for the
+file every 6 hours for two days and daily after that. When every missing hour
+of the day is there it loads the whole day again, and after
+`GHARCHIVE_GAP_DAYS` it gives up; `gharchive.settled_hours` gets a row per hour
+either way (`filled`, `gave_up`). Until then the day's counts are low by that
+hour. A run that waits is `deferred`, which isn't a
+failure; to look at once, resume it in the UI. `scripts/test-gaps.sh` runs all
+of this against a small archive on this machine.
 
 ### Without the events
 

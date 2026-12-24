@@ -70,6 +70,12 @@ fill_lag = "4h"
 # is loaded again by hand. A day is about 12 GB to download (GH Archive's: 0.1).
 env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "off", GHARCHIVE_OPENDIGGER_FROM = "2026-09-07" }
 
+[pipelines.gharchive_gaps]
+# Loads a day again when an hour it was loaded without is published
+# (census #323), with gharchive's step, so with gharchive's settings.
+memory_gb = "auto..6"
+env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "off", GHARCHIVE_OPENDIGGER_FROM = "2026-09-07" }
+
 [pipelines.gharchive_index]
 # Paused on the server: with GHARCHIVE_EVENTS off it has no new raw events to
 # index; it only covers days whose events were kept.
@@ -194,6 +200,13 @@ concurrency = { key = "mojo_repo_rows", limit = 1 }
 [pipelines.weekly_digest]
 memory_gb = "auto..4"
 secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key", KIT_API_KEY = "orca/kit-api-key" }
+
+# The blogs of This Week in Mojo's Blogs section (pipelines/blog_feeds.mojo):
+# daily at 04:00 Pacific, before weekly_digest's Monday run, it reads the
+# feeds the editor follows (/editor/blogs) into digest.blog_posts. A few
+# small requests; a feed that fails is logged, not a failed run.
+[pipelines.blog_feeds]
+memory_gb = "auto..1"
 
 # Checks every morning (05:15 Pacific) that mojo_activity is keeping up,
 # and fails when mojo.activity's newest day is more than two days old, so

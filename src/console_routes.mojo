@@ -11,12 +11,12 @@ from querymodel import QueryModel
 
 from console_ai_page import ai_page, registry_auth
 from console_ai import llms_full_response, llms_response, robots, sitemap_response
-from console_badge import MOJO, USED_BY, BadgeSite
+from console_badge import BadgeSite
 from console_api import index_json, overview_json, repo_json, search_json, versions_json
 from console_cache import Cache
 from std.memory.alloc import unsafe_alloc
 
-from console_editor import DraftJobs, ADD, EDIT, EDIT_POST, LOGIN, LOGIN_FORM, LOGOUT, QUEUE, QUEUE_POST, EditorSite
+from console_editor import DraftJobs, EditorSite
 from console_how import HowSite, changelog, optimizations
 from console_layout import EDGE_CACHE, _empty, _page
 from console_list import repos_page, search
@@ -25,7 +25,7 @@ from console_mcp import McpSite, new_mcp_state
 from console_migrations import migrations_page
 from console_overview import overview
 from console_repo import repo_page
-from console_weekly import ARCHIVE, FEED, ONE, WeeklySite
+from console_weekly import WeeklySite
 
 
 def _warming_up() raises -> Response:
@@ -55,8 +55,8 @@ struct Site(Copyable, Handler):
     """The address of the `Swap[QueryModel]`."""
 
     def serve(self, req: Request) raises -> Response:
-        ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=self.cache)[]
-        ref runs = Pointer[Swap[CheckRun], MutUntrackedOrigin](unsafe_from_address=self.checks)[]
+        ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=self.cache)[]
+        ref runs = Pointer[Swap[CheckRun], MutUnsafeUntrackedOrigin](unsafe_from_address=self.checks)[]
         if self.page == 10:
             return _checks_page(runs.get()[])
         # One reference for the whole request: a rebuild that finishes meanwhile
@@ -77,7 +77,7 @@ struct Site(Copyable, Handler):
     def _query_vector(self, req: Request, c: Cache) -> List[Float32]:
         """`?q=` embedded, when the model is loaded and is the revision the
         repos were embedded with; else empty (text search only)."""
-        ref models = Pointer[Swap[QueryModel], MutUntrackedOrigin](unsafe_from_address=self.model)[]
+        ref models = Pointer[Swap[QueryModel], MutUnsafeUntrackedOrigin](unsafe_from_address=self.model)[]
         var held = models.get()
         if not held[].ready() or held[].rev() != c.embed_rev:
             return List[Float32]()
@@ -166,9 +166,9 @@ def console_router(cache: Int, checks: Int, model: Int, live: Int, mcp: Int = 0,
     r.get("/versions", _moved_to_migrations)
     r.get("/live", LiveSite(live, False))
     r.get("/api/live", LiveSite(live, True))
-    r.get("/weekly", WeeklySite(cache, ARCHIVE))
-    r.get("/weekly/feed.xml", WeeklySite(cache, FEED))
-    r.get("/weekly/:week", WeeklySite(cache, ONE))
+    r.get("/weekly", WeeklySite(cache, .archive))
+    r.get("/weekly/feed.xml", WeeklySite(cache, .feed))
+    r.get("/weekly/:week", WeeklySite(cache, .one))
     r.get("/how", HowSite(cache, live))
     r.get("/how/optimizations", optimizations)
     r.get("/how/changelog", changelog)
@@ -180,10 +180,10 @@ def console_router(cache: Int, checks: Int, model: Int, live: Int, mcp: Int = 0,
     r.get("/api/search", Site(6, cache, checks, model))
     r.get("/api/repos/:owner/:name", Site(7, cache, checks, model))
     # The README badges (#241): their own handler, which caches for longer.
-    r.get("/badge/:owner/:name/used-by.svg", BadgeSite(cache, USED_BY, False))
-    r.get("/badge/:owner/:name/used-by.json", BadgeSite(cache, USED_BY, True))
-    r.get("/badge/:owner/:name/mojo.svg", BadgeSite(cache, MOJO, False))
-    r.get("/badge/:owner/:name/mojo.json", BadgeSite(cache, MOJO, True))
+    r.get("/badge/:owner/:name/used-by.svg", BadgeSite(cache, .used_by, False))
+    r.get("/badge/:owner/:name/used-by.json", BadgeSite(cache, .used_by, True))
+    r.get("/badge/:owner/:name/mojo.svg", BadgeSite(cache, .mojo, False))
+    r.get("/badge/:owner/:name/mojo.json", BadgeSite(cache, .mojo, True))
     r.get("/checks", Site(10, cache, checks, model))
     r.get("/llms.txt", Site(11, cache, checks, model))
     r.get("/llms-full.txt", Site(12, cache, checks, model))
@@ -191,20 +191,22 @@ def console_router(cache: Int, checks: Int, model: Int, live: Int, mcp: Int = 0,
     r.get("/robots.txt", robots)
     r.get("/ai", ai_page)
     r.get("/.well-known/mcp-registry-auth", registry_auth)
-    # The editor (console_editor): the spotlight queue, behind the morca UI's login.
+    # The editor (console_editor): the spotlight queue and the blogs, behind the morca UI's login.
     var dj = drafts
     if dj == 0:
         var p = unsafe_alloc[DraftJobs](1)
         p.unsafe_write(DraftJobs(cache))
         dj = Int(p)
-    r.get("/editor/login", EditorSite(cache, dj, LOGIN_FORM))
-    r.post("/editor/login", EditorSite(cache, dj, LOGIN))
-    r.post("/editor/logout", EditorSite(cache, dj, LOGOUT))
-    r.get("/editor/spotlights", EditorSite(cache, dj, QUEUE))
-    r.post("/editor/spotlights", EditorSite(cache, dj, QUEUE_POST))
-    r.get("/editor/spotlight", EditorSite(cache, dj, ADD))
-    r.get("/editor/spotlight/:owner/:name", EditorSite(cache, dj, EDIT))
-    r.post("/editor/spotlight/:owner/:name", EditorSite(cache, dj, EDIT_POST))
+    r.get("/editor/login", EditorSite(cache, dj, .login_form))
+    r.post("/editor/login", EditorSite(cache, dj, .login))
+    r.post("/editor/logout", EditorSite(cache, dj, .logout))
+    r.get("/editor/spotlights", EditorSite(cache, dj, .queue))
+    r.post("/editor/spotlights", EditorSite(cache, dj, .queue_post))
+    r.get("/editor/spotlight", EditorSite(cache, dj, .add))
+    r.get("/editor/spotlight/:owner/:name", EditorSite(cache, dj, .edit))
+    r.post("/editor/spotlight/:owner/:name", EditorSite(cache, dj, .edit_post))
+    r.get("/editor/blogs", EditorSite(cache, dj, .blogs))
+    r.post("/editor/blogs", EditorSite(cache, dj, .blogs_post))
     # MCP's Streamable HTTP: POST only, so a GET gets the router's 405.
     r.post("/mcp", McpSite(cache, model, mcp if mcp != 0 else new_mcp_state(String())))
     return r^

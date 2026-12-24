@@ -33,6 +33,12 @@ memory_gb = "auto..6"
 # As morca.toml, without fills = "all", fill_order and fill_max_runs.
 env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "off", GHARCHIVE_OPENDIGGER_FROM = "2026-09-07" }
 
+[pipelines.gharchive_gaps]
+# Loads a day again when an hour it was loaded without is published
+# (census #323), with gharchive's step, so with gharchive's settings.
+memory_gb = "auto..6"
+env = { DISTA_WORKER_SLOTS = "2", GHARCHIVE_PARALLEL = "2", GHARCHIVE_EVENTS = "off", GHARCHIVE_OPENDIGGER_FROM = "2026-09-07" }
+
 [pipelines.gharchive_index]
 env = { DISTA_WORKER_SLOTS = "1" }
 
@@ -131,6 +137,13 @@ concurrency = { key = "mojo_repo_rows", limit = 1 }
 [pipelines.weekly_digest]
 memory_gb = "auto..4"
 secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key" }
+
+# The blogs of This Week in Mojo's Blogs section (pipelines/blog_feeds.mojo):
+# daily at 04:00 Pacific, before weekly_digest's Monday run, it reads the
+# feeds the editor follows (/editor/blogs) into digest.blog_posts. A few
+# small requests; a feed that fails is logged, not a failed run.
+[pipelines.blog_feeds]
+memory_gb = "auto..1"
 
 [pipelines.ballast]
 # Learned (morca #269), the subject of the test: pipelines/ballast.mojo has

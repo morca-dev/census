@@ -52,48 +52,49 @@ def _line(i: Int) -> String:
     var k = i % 11
     var type: String
     var payload: String
-    if k == 0:
-        type = "WatchEvent"
-        payload = '{"action":"started"}'
-    elif k == 1:
-        type = "ForkEvent"
-        payload = String(
-            '{"forkee":{"full_name":"f/x', i, '","language":"',
-            "Mojo" if i % 3 == 0 else "Python", '"}}',
-        )
-    elif k == 2:
-        type = "PushEvent"
-        payload = String(
-            '{"commits":[{"sha":"s', i, '","message":"add k', i,
-            '.mojo \\"quoted\\" and \\u00e9"},{"sha":"t', i,
-            '","message":"fix"}]}',
-        )
-    elif k == 3:
-        type = "IssuesEvent"
-        payload = '{"action":"opened"}' if i % 2 == 0 else '{"action":"closed"}'
-    elif k == 4:
-        type = "PullRequestEvent"
-        payload = String(
-            '{"action":"', "opened" if i % 2 == 0 else "closed",
-            '","pull_request":{"base":{"repo":{"full_name":"', repo,
-            '","language":"Mojo"}},"head":{"repo":{"full_name":"h/',
-            i, '","language":"Mojo"}}}}',
-        )
-    elif k == 5:
-        type = "ReleaseEvent"
-        payload = String(
-            '{"action":"', "published" if i % 3 != 0 else "created",
-            '","release":{"tag_name":"v', i, '","name":',
-            "null" if i % 4 == 0 else String('"Rel \\"', i, '\\""'),
-            ',"prerelease":', "true" if i % 2 == 0 else "false",
-            ',"published_at":"2024-06-12T15:00:0', i % 10, 'Z"}}',
-        )
-    elif k == 6:
-        type = "CreateEvent"
-        payload = String('{"description":"A Mojo ', i, ' thing"}')
-    else:
-        type = String("T", k)
-        payload = String('{"n":', i, ',"text":"', String('a\\"b') * (i % 9), '"}')
+    match k:
+        case 0:
+            type = "WatchEvent"
+            payload = '{"action":"started"}'
+        case 1:
+            type = "ForkEvent"
+            payload = String(
+                '{"forkee":{"full_name":"f/x', i, '","language":"',
+                "Mojo" if i % 3 == 0 else "Python", '"}}',
+            )
+        case 2:
+            type = "PushEvent"
+            payload = String(
+                '{"commits":[{"sha":"s', i, '","message":"add k', i,
+                '.mojo \\"quoted\\" and \\u00e9"},{"sha":"t', i,
+                '","message":"fix"}]}',
+            )
+        case 3:
+            type = "IssuesEvent"
+            payload = '{"action":"opened"}' if i % 2 == 0 else '{"action":"closed"}'
+        case 4:
+            type = "PullRequestEvent"
+            payload = String(
+                '{"action":"', "opened" if i % 2 == 0 else "closed",
+                '","pull_request":{"base":{"repo":{"full_name":"', repo,
+                '","language":"Mojo"}},"head":{"repo":{"full_name":"h/',
+                i, '","language":"Mojo"}}}}',
+            )
+        case 5:
+            type = "ReleaseEvent"
+            payload = String(
+                '{"action":"', "published" if i % 3 != 0 else "created",
+                '","release":{"tag_name":"v', i, '","name":',
+                "null" if i % 4 == 0 else String('"Rel \\"', i, '\\""'),
+                ',"prerelease":', "true" if i % 2 == 0 else "false",
+                ',"published_at":"2024-06-12T15:00:0', i % 10, 'Z"}}',
+            )
+        case 6:
+            type = "CreateEvent"
+            payload = String('{"description":"A Mojo ', i, ' thing"}')
+        case _:
+            type = String("T", k)
+            payload = String('{"n":', i, ',"text":"', String('a\\"b') * (i % 9), '"}')
     var a = String('"actor":{"login":"', actor, '"},') if actor else String()
     return String(
         '{"id":"', 90_000_000 + i, '","type":"', type, '",', a,

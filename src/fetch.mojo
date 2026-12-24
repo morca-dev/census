@@ -1,6 +1,6 @@
 """HTTP: GH Archive files, GitHub's REST API and raw files, whether a
-package is on anaconda.org (`head_status`), and Modular Cloud's
-OpenAI-compatible inference API (`modular_chat`).
+package is on anaconda.org (`head_status`), blogs' feeds (`get_page`), and
+Modular Cloud's OpenAI-compatible inference API (`modular_chat`).
 
 Uses flare's blocking `HttpClient`, with a read timeout as well as the
 connect timeout: without one a stalled connection blocks a read forever
@@ -335,7 +335,7 @@ def _cell(ref v: Int64) -> AtomicCounter:
     return AtomicCounter.at(Int(Pointer(to=v)))
 
 
-def _past_deadline(sh: Pointer[_Shared, MutUntrackedOrigin], at: Int) raises:
+def _past_deadline(sh: Pointer[_Shared, MutUnsafeUntrackedOrigin], at: Int) raises:
     if now_ms() > sh[].deadline:
         raise Error(
             "no end to the body after its ", sh[].settings.deadline_ms // 1000,
@@ -350,7 +350,7 @@ def _pull(arg: OpaquePtr) -> OpaquePtr:
     that fails (a reset, an idle timeout, a body cut short) opens the
     connection again from the byte it stopped at, within the tries and the
     deadline the download has left."""
-    var sh = Pointer[_Shared, MutUntrackedOrigin](unsafe_from_address=Int(arg))
+    var sh = Pointer[_Shared, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(arg))
     var stop = Int(Pointer(to=sh[].state))
     var t0 = perf_counter_ns()
     try:
@@ -480,15 +480,15 @@ struct Download(GzInput, Movable):
         self.thread = ThreadHandle.spawn[_pull](opaque_ptr(self.addr))
 
     @always_inline
-    def _sh(self) -> Pointer[_Shared, MutUntrackedOrigin]:
+    def _sh(self) -> Pointer[_Shared, MutUnsafeUntrackedOrigin]:
         """The shared state, which lives on the heap so the reader thread can
         hold it while this struct moves."""
-        return Pointer[_Shared, MutUntrackedOrigin](unsafe_from_address=self.addr)
+        return Pointer[_Shared, MutUnsafeUntrackedOrigin](unsafe_from_address=self.addr)
 
     def __deinit__(deinit self):
         # Ask the reader to stop between chunks, wait for it, then free.
         var st = _cell(
-            Pointer[_Shared, MutUntrackedOrigin](
+            Pointer[_Shared, MutUnsafeUntrackedOrigin](
                 unsafe_from_address=self.addr
             )[].state
         )
@@ -498,7 +498,7 @@ struct Download(GzInput, Movable):
             self.thread.join()
         except:
             pass
-        var p = Pointer[_Shared, MutUntrackedOrigin](unsafe_from_address=self.addr)
+        var p = Pointer[_Shared, MutUnsafeUntrackedOrigin](unsafe_from_address=self.addr)
         if p[].region != 0:
             var gone = Int(p[].released)
             _unmap(p[].region + gone, p[].size - gone)
@@ -515,7 +515,7 @@ struct Download(GzInput, Movable):
     def complete(self) raises -> Bool:
         """Whether every byte has arrived."""
         var st = _cell(
-            Pointer[_Shared, MutUntrackedOrigin](
+            Pointer[_Shared, MutUnsafeUntrackedOrigin](
                 unsafe_from_address=self.addr
             )[].state
         ).load()
@@ -523,15 +523,15 @@ struct Download(GzInput, Movable):
             raise Error("GET ", self.url, ": ", self._sh()[].err)
         return st == 1
 
-    def view(self, n: Int) -> Span[UInt8, MutUntrackedOrigin]:
+    def view(self, n: Int) -> Span[UInt8, MutUnsafeUntrackedOrigin]:
         """The first `n` bytes, `n` no more than `have()` returned."""
         if n == 0:
-            return Span[UInt8, MutUntrackedOrigin]()
+            return Span[UInt8, MutUnsafeUntrackedOrigin]()
         var at = self._sh()[].region
         if at == 0:
             at = Int(self._sh()[].buf.unsafe_ptr())
-        return Span[UInt8, MutUntrackedOrigin](
-            unsafe_ptr=Pointer[UInt8, MutUntrackedOrigin](unsafe_from_address=at),
+        return Span[UInt8, MutUnsafeUntrackedOrigin](
+            unsafe_ptr=Pointer[UInt8, MutUnsafeUntrackedOrigin](unsafe_from_address=at),
             length=n,
         )
 
@@ -698,6 +698,18 @@ def morca_ui(method: String, path: String, body: String = "", token: String = ""
         req.headers.set("Authorization", String("Bearer ", token))
     var resp = c.send(req)
     return Reply(resp.status, resp.text(), -1, -1, -1)
+
+
+def get_page(url: String, timeout_ms: Int = 30_000) raises -> Reply:
+    """GET `url` (a blog's feed, for blog_feeds), redirects followed; any
+    status comes back as a `Reply`. Connect and each read are bounded by
+    `timeout_ms`."""
+    var c = _client(timeout_ms, timeout_ms)
+    var req = Request(method="GET", url=url)
+    req.headers.set("User-Agent", USER_AGENT)
+    req.headers.set("Accept", "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.5")
+    var resp = c.send(req)
+    return Reply(resp.status, resp.text(), -1, _header_int(resp, "retry-after"), -1)
 
 
 def raw_file(repo: String, branch: String, file: String) raises -> String:

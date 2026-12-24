@@ -3,7 +3,9 @@
 `/editor/spotlight/<owner>/<name>` (one library's text: draft it with GLM
 5.3, edit it, save it to the queue with a priority). weekly_digest's
 spotlight step takes the queued entry with the highest priority
-(`spotlight_queue`).
+(`spotlight_queue`). And for its Blogs section, `/editor/blogs`: the
+feeds blog_feeds reads (add, pause, resume, remove) and the recent posts,
+each of which can be hidden from the issue (`blog_list`).
 
 Who may use them: the morca UI's users. `/editor/login` sends the name and
 password to the stack's morca UI (`/api/login`, `fetch.morca_ui`), which
@@ -44,6 +46,8 @@ from readme import readme
 from search import url_decode
 from spotlight import WeekData, clean_text, is_used, material, spotlight_markdown, words, write_spotlight
 from spotlight_queue import Queued, load, load_all, queue_root, remove, save, valid_repo
+from blog_list import load_feeds, load_hidden, save_feeds, save_hidden
+from blogs import Feed, FeedCheck, Post, feed_checks, one_line, post_rows, web_link
 from swap import Swap
 
 comptime COOKIE = "census_editor"
@@ -51,14 +55,34 @@ comptime HINT = "census_editor_hint"
 comptime DAYS = 30
 comptime NO_STORE = "private, no-store"
 
-comptime LOGIN_FORM = 0
-comptime LOGIN = 1
-comptime LOGOUT = 2
-comptime QUEUE = 3
-comptime QUEUE_POST = 4
-comptime EDIT = 5
-comptime EDIT_POST = 6
-comptime ADD = 7
+
+enum EditorRoute:
+    """Which /editor route an `EditorSite` serves."""
+
+    case login_form
+    """`GET /editor/login`."""
+    case login
+    """`POST /editor/login`."""
+    case logout
+    """`POST /editor/logout`."""
+    case queue
+    """`GET /editor/spotlights`."""
+    case queue_post
+    """`POST /editor/spotlights`."""
+    case edit
+    """`GET /editor/spotlight/:owner/:name`."""
+    case edit_post
+    """`POST /editor/spotlight/:owner/:name`."""
+    case add
+    """`GET /editor/spotlight?repo=`."""
+    case blogs
+    """`GET /editor/blogs`."""
+    case blogs_post
+    """`POST /editor/blogs`."""
+
+
+comptime RECENT_POSTS = 60
+"""Posts listed on /editor/blogs, newest first."""
 
 comptime EDITOR_CSS = (
     "<style>.ed table{width:100%;border-collapse:collapse;margin:12px 0}"
@@ -250,7 +274,7 @@ def _head(title: String, e: Editor) -> String:
     return String(
         EDITOR_CSS,
         "<div class=ed><p class=note>Editor: ", html_escape(e.name),
-        " · <a href='/editor/spotlights'>Spotlight queue</a> · ",
+        " · <a href='/editor/spotlights'>Spotlight queue</a> · <a href='/editor/blogs'>Blogs</a> · ",
         "<form method=post action='/editor/logout' style='display:inline'>",
         "<button type=submit>Log out</button></form></p>",
         "<h1>", html_escape(title), "</h1>",
@@ -384,7 +408,7 @@ def edit_page(req: Request, c: Cache, e: Editor, jobs: Int) raises -> Response:
         return _no_store(resp^)
     if repo != asked:
         return _see(String("/editor/spotlight/", repo))
-    ref dj = Pointer[DraftJobs, MutUntrackedOrigin](unsafe_from_address=jobs)[]
+    ref dj = Pointer[DraftJobs, MutUnsafeUntrackedOrigin](unsafe_from_address=jobs)[]
     var root = queue_root()
     var queued = load(root, repo)
     var past = past_spotlights()
@@ -412,22 +436,24 @@ def edit_page(req: Request, c: Cache, e: Editor, jobs: Int) raises -> Response:
             "</a>: the weekly run won't take it again.</p>",
         )
     var refresh = False
-    if job.state == "pending":
-        notes += _msg("Drafting with GLM 5.3; this page reloads until the draft is ready (about a minute).")
-        refresh = True
-    elif job.state == "ready":
-        if req.query_param("draft") == "1" or not text:
-            text = job.text.copy()
-            notes += _msg("The draft is below, not saved yet: edit it and save.")
-        else:
-            notes += String(
-                "<p class=note>A draft is ready: <a href='/editor/spotlight/", repo,
-                "?draft=1'>put it in the editor</a> (replaces the text below until you save).</p>",
-            )
-    elif job.state == "failed":
-        notes += _msg(String("The draft failed: ", job.error))
-    if not queued and not week and not text and job.state == "none":
-        notes += "<p>Not queued. Draft a text with the model, or write one, and save it.</p>"
+    match job:
+        case .none():
+            if not queued and not week and not text:
+                notes += "<p>Not queued. Draft a text with the model, or write one, and save it.</p>"
+        case .pending():
+            notes += _msg("Drafting with GLM 5.3; this page reloads until the draft is ready (about a minute).")
+            refresh = True
+        case .ready(draft):
+            if req.query_param("draft") == "1" or not text:
+                text = draft.copy()
+                notes += _msg("The draft is below, not saved yet: edit it and save.")
+            else:
+                notes += String(
+                    "<p class=note>A draft is ready: <a href='/editor/spotlight/", repo,
+                    "?draft=1'>put it in the editor</a> (replaces the text below until you save).</p>",
+                )
+        case .failed(error):
+            notes += _msg(String("The draft failed: ", error))
     var h = _head(String("Spotlight: ", repo), e)
     h += notes
     h += String(
@@ -457,15 +483,197 @@ def edit_page(req: Request, c: Cache, e: Editor, jobs: Int) raises -> Response:
     return _no_store(resp^)
 
 
+# ── blogs ────────────────────────────────────────────────────────────────────
+
+
+def recent_posts(limit: Int = RECENT_POSTS) raises -> List[Post]:
+    """The newest posts of `digest.blog_posts` (by date published, else
+    first seen), at most `limit`."""
+    var out = List[Post]()
+    var t = try_load("digest", "blog_posts")
+    if not t or not t.value().metadata.has_current_snapshot:
+        return out^
+    for b in t.value().scan().to_batches():
+        for ref p in post_rows(b):
+            out.append(p.copy())
+    for i in range(1, len(out)):
+        var j = i
+        while j > 0 and _when(out[j - 1]) < _when(out[j]):
+            out.swap_elements(j - 1, j)
+            j -= 1
+    if len(out) > limit:
+        out.resize(limit, Post("", "", "", "", 0, "", 0, False))
+    return out^
+
+
+def _when(p: Post) -> Int64:
+    return p.published if p.published != 0 else p.first_seen
+
+
+def last_checks() raises -> Dict[String, FeedCheck]:
+    """Each feed's row of `digest.blog_feeds`, by URL."""
+    var out = Dict[String, FeedCheck]()
+    var t = try_load("digest", "blog_feeds")
+    if not t or not t.value().metadata.has_current_snapshot:
+        return out^
+    for b in t.value().scan().to_batches():
+        for ref k in feed_checks(b):
+            out[k.feed.url] = k.copy()
+    return out^
+
+
+def _button(action: String, url: String, label: String, field: String = "url") -> String:
+    return String(
+        "<form method=post action='/editor/blogs' style='display:inline'>",
+        "<input type=hidden name=action value='", action, "'>",
+        "<input type=hidden name=", field, " value='", html_escape(url), "'>",
+        "<button type=submit>", label, "</button></form>",
+    )
+
+
+def _date(micros: Int64) -> String:
+    if micros == 0:
+        return String("–")
+    return String(micros_to_iso(micros)[byte=0:10])
+
+
+def blogs_page(req: Request, e: Editor) raises -> Response:
+    var root = queue_root()
+    var feeds = load_feeds(root)
+    var hidden = load_hidden(root)
+    var checks = last_checks()
+    var h = _head("Blogs", e)
+    var said = req.query_param("msg")
+    match said:
+        case "added":
+            h += _msg("Feed added. Its posts appear after blog_feeds' next run (daily at 04:00 Pacific).")
+        case "bad":
+            h += _msg("That isn't an http(s) feed URL, or the name is missing.")
+        case "dup":
+            h += _msg("That feed is already in the list.")
+        case "saved":
+            h += _msg("Saved.")
+        case _:
+            pass
+    h += (
+        "<p class=note>The feeds blog_feeds reads every morning for the issue's Blogs section, which lists"
+        " the posts published in the week (Monday to Sunday UTC). A paused feed isn't read; its posts are"
+        " kept. A removed feed's posts leave the issue.</p>"
+    )
+    h += "<h2>Feeds</h2><table><tr><th>Blog</th><th>Feed</th><th>State</th><th>Last read</th><th></th></tr>"
+    for ref f in feeds:
+        var last = String("Not read yet")
+        if f.url in checks:
+            ref k = checks[f.url]
+            last = String(_day(k.checked_at // 1_000_000), ": ", html_escape(k.status))
+            if k.status == "ok":
+                last += String(", ", k.items, " items, ", k.new_posts, " new")
+            elif k.error:
+                last += String(" (", html_escape(k.error), ")")
+        var name = html_escape(f.name)
+        if f.site:
+            name = String("<a href='", html_escape(f.site), "' rel=noopener>", name, "</a>")
+        h += String(
+            "<tr><td>", name, "</td><td><a href='", html_escape(f.url), "' rel=noopener>",
+            html_escape(f.url), "</a></td><td>", "Active" if f.active else "Paused", "</td><td>", last,
+            "</td><td>",
+            _button("pause", f.url, "Pause") if f.active else _button("resume", f.url, "Resume"),
+            " ", _button("remove", f.url, "Remove"), "</td></tr>",
+        )
+    if len(feeds) == 0:
+        h += "<tr><td colspan=5 class=note>No feeds: the issue has no Blogs section.</td></tr>"
+    h += "</table>"
+    h += (
+        "<h2>Add a feed</h2><form method=post action='/editor/blogs'>"
+        "<input type=hidden name=action value=add><div class=row>"
+        "<label>Feed URL <input name=url type=url size=40 required placeholder='https://example.com/rss.xml'></label>"
+        "<label>Name <input name=name size=16 required placeholder='Modular'></label>"
+        "<label>Site <input name=site type=url size=30 placeholder='https://example.com/blog'></label>"
+        "<button type=submit>Add</button></div>"
+        "<p class=note>RSS 2.0 or Atom. Titles that start with the name and a colon (<q>Modular: </q>) lose it.</p></form>"
+    )
+    var posts = recent_posts()
+    h += String(
+        "<h2>Recent posts</h2><p class=note>The newest ", RECENT_POSTS,
+        ". A hidden post is left out of the issue, from the next one assembled.</p>",
+        "<table><tr><th>Published</th><th>Blog</th><th>Title</th><th>In the issue</th><th></th></tr>",
+    )
+    for ref p in posts:
+        var hid = p.link in hidden
+        h += String(
+            "<tr><td>", _date(p.published), "</td><td>", html_escape(p.blog), "</td><td><a href='",
+            html_escape(p.link), "' rel=noopener>", html_escape(one_line(p.title)), "</a></td><td>",
+            "Hidden" if hid else "Shown", "</td><td>",
+            _button("unhide", p.link, "Unhide", "link") if hid else _button("hide", p.link, "Hide", "link"),
+            "</td></tr>",
+        )
+    if len(posts) == 0:
+        h += "<tr><td colspan=5 class=note>None yet: blog_feeds hasn't stored any.</td></tr>"
+    h += "</table></div>"
+    return _no_store(_page("Blogs", h^, "weekly"))
+
+
+def blogs_post(req: Request, e: Editor) raises -> Response:
+    """Applies one of the page's forms and goes back to it."""
+    var root = queue_root()
+    var f = form(req)
+    var action = f.get("action", String())
+    if action == "hide" or action == "unhide":
+        var link = String(f.get("link", String()).strip())
+        if not web_link(link):
+            return _see("/editor/blogs?msg=bad")
+        var hidden = load_hidden(root)
+        if action == "hide":
+            hidden[link] = True
+        elif link in hidden:
+            _ = hidden.pop(link)
+        save_hidden(root, hidden)
+        return _see("/editor/blogs?msg=saved")
+    var url = String(f.get("url", String()).strip())
+    if not web_link(url):
+        return _see("/editor/blogs?msg=bad")
+    var feeds = load_feeds(root)
+    var at = -1
+    for k in range(len(feeds)):
+        if feeds[k].url == url:
+            at = k
+    if action == "add":
+        var name = one_line(f.get("name", String()))
+        var site = String(f.get("site", String()).strip())
+        if not name or name.byte_length() > 80 or (site and not web_link(site)):
+            return _see("/editor/blogs?msg=bad")
+        if at >= 0:
+            return _see("/editor/blogs?msg=dup")
+        feeds.append(Feed(url, name, site, True, now(), e.name))
+        save_feeds(root, feeds)
+        return _see("/editor/blogs?msg=added")
+    if at < 0:
+        return _see("/editor/blogs")
+    match action:
+        case "pause" | "resume":
+            feeds[at].active = action == "resume"
+        case "remove":
+            _ = feeds.pop(at)
+        case _:
+            return _see("/editor/blogs")
+    save_feeds(root, feeds)
+    return _see("/editor/blogs?msg=saved")
+
+
 # ── drafting off the server thread ───────────────────────────────────────────
 
 
-@fieldwise_init
-struct DraftState(Copyable, Movable):
-    var state: String
-    """`none`, `pending`, `ready` or `failed`."""
-    var text: String
-    var error: String
+union DraftState(Copyable):
+    """Where a library's spotlight draft is."""
+
+    case none()
+    """Not asked for."""
+    case pending()
+    """Asked for, or being written."""
+    case ready(String)
+    """The draft's text."""
+    case failed(String)
+    """Why there is no draft."""
 
 
 struct DraftJobs(Movable):
@@ -523,9 +731,9 @@ struct DraftJobs(Movable):
 
     def state(mut self, repo: String) -> DraftState:
         self._lock.lock()
-        var out = DraftState(String("none"), String(), String())
+        var out: DraftState = .none()
         if repo == self.busy or repo in self.pending:
-            out = DraftState(String("pending"), String(), String())
+            out = .pending()
         elif repo in self.done:
             try:
                 out = self.done[repo].copy()
@@ -542,18 +750,18 @@ def draft_one(c: Cache, repo: String) raises -> DraftState:
     var d = WeekData(c.libs.copy(), start)
     var cand = d.candidate(repo)
     if not cand:
-        return DraftState(String("failed"), String(), String(repo, " isn't a library in the census"))
+        return .failed(String(repo, " isn't a library in the census"))
     var got = write_spotlight(material(cand.value(), readme(repo)))
     if got.text:
-        return DraftState(String("ready"), got.text.copy(), String())
-    return DraftState(String("failed"), String(), got.error.copy())
+        return .ready(got.text.copy())
+    return .failed(got.error.copy())
 
 
 def draft_worker(arg: OpaquePtr) -> OpaquePtr:
     """The thread that writes the drafts `DraftJobs` is asked for, one at
     a time; `arg` is the `DraftJobs`'s address."""
-    ref dj = Pointer[DraftJobs, MutUntrackedOrigin](unsafe_from_address=Int(arg))[]
-    ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=dj.cache)[]
+    ref dj = Pointer[DraftJobs, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(arg))[]
+    ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=dj.cache)[]
     while True:
         var repo = dj.take()
         if not repo:
@@ -564,8 +772,11 @@ def draft_worker(arg: OpaquePtr) -> OpaquePtr:
             var held = sw.get()
             got = draft_one(held[], repo)
         except e:
-            got = DraftState(String("failed"), String(), String(e))
-        print("console: spotlight draft of", repo, ":", got.state, got.error)
+            got = .failed(String(e))
+        if case .failed(error) = got:
+            print("console: spotlight draft of", repo, ": failed", error)
+        else:
+            print("console: spotlight draft of", repo, ": ready")
         dj.finish(repo, got^)
     return OpaquePtr(unsafe_from_address=0)
 
@@ -581,7 +792,7 @@ struct EditorSite(Copyable, Handler):
     """The address of the `Swap[Cache]`."""
     var jobs: Int
     """The address of the `DraftJobs`."""
-    var kind: Int
+    var kind: EditorRoute
 
     def serve(self, req: Request) raises -> Response:
         try:
@@ -595,14 +806,14 @@ struct EditorSite(Copyable, Handler):
             return _no_store(resp^)
 
     def _serve(self, req: Request) raises -> Response:
-        if self.kind == LOGIN_FORM:
+        if self.kind == .login_form:
             return login_page(safe_next(req.query_param("next")))
         if req.method == "POST" and not same_origin(req):
             var r = Response(status=403, reason="Forbidden", body=List[UInt8]("a form of another site".as_bytes()))
             return _no_store(r^)
-        if self.kind == LOGIN:
+        if self.kind == .login:
             return self._login(req)
-        if self.kind == LOGOUT:
+        if self.kind == .logout:
             return self._logout(req)
         var ed = editor_of(req)
         if not ed:
@@ -615,7 +826,7 @@ struct EditorSite(Copyable, Handler):
                 path = bare^
             return _see(String("/editor/login?next=", path))
         ref e = ed.value()
-        ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=self.cache)[]
+        ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=self.cache)[]
         var held = sw.get()
         ref c = held[]
         if not c.ready:
@@ -623,18 +834,26 @@ struct EditorSite(Copyable, Handler):
             cold.headers.set("Retry-After", "5")
             cold.headers.set("Refresh", "5")
             return _no_store(cold^)
-        if self.kind == QUEUE:
-            return queue_page(req, c, e)
-        if self.kind == QUEUE_POST:
-            return self._priorities(req, e)
-        if self.kind == ADD:
-            var repo = String(url_decode(req.query_param("repo")).strip())
-            if not valid_repo(repo):
-                return _see("/editor/spotlights")
-            return _see(String("/editor/spotlight/", repo))
-        if self.kind == EDIT:
-            return edit_page(req, c, e, self.jobs)
-        return self._edit(req, c, e)
+        match self.kind:
+            case .queue:
+                return queue_page(req, c, e)
+            case .queue_post:
+                return self._priorities(req, e)
+            case .add:
+                var repo = String(url_decode(req.query_param("repo")).strip())
+                if not valid_repo(repo):
+                    return _see("/editor/spotlights")
+                return _see(String("/editor/spotlight/", repo))
+            case .edit:
+                return edit_page(req, c, e, self.jobs)
+            case .edit_post:
+                return self._edit(req, c, e)
+            case .blogs:
+                return blogs_page(req, e)
+            case .blogs_post:
+                return blogs_post(req, e)
+            case .login_form | .login | .logout:
+                raise Error("editor: a login route reached the signed-in routes")
 
     def _login(self, req: Request) raises -> Response:
         var f = form(req)
@@ -700,7 +919,7 @@ struct EditorSite(Copyable, Handler):
         var repo = _library(c, asked)
         if not repo:
             return _see(String("/editor/spotlight/", asked))
-        ref dj = Pointer[DraftJobs, MutUntrackedOrigin](unsafe_from_address=self.jobs)[]
+        ref dj = Pointer[DraftJobs, MutUnsafeUntrackedOrigin](unsafe_from_address=self.jobs)[]
         var f = form(req)
         var action = f.get("action", String())
         var root = queue_root()

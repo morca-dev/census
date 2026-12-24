@@ -45,8 +45,8 @@ struct DataFiles(Copyable, Movable):
     var index_ms: Int
     """Building them and writing their files."""
     var missing: Bool
-    """GH Archive has no file for the hour (`events.hour_overdue`): no
-    rows and no files, and the step goes on without it."""
+    """The archive has no file for the hour (`events.hour_overdue`,
+    `gaps.passed_over`): no rows and no files, and the step goes on without it."""
 
     def __init__(out self):
         self.files = FileEntries()

@@ -134,10 +134,10 @@ def _refresher(arg: OpaquePtr) -> OpaquePtr:
     `Cache`, one build at a time. It uses nothing a request handler holds: each
     read opens its own catalog and S3 client, and the only thing shared with
     the handlers is the `Swap`."""
-    var sh = Pointer[Shared, MutUntrackedOrigin](unsafe_from_address=Int(arg))[]
-    ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=sh.cache)[]
-    ref runs = Pointer[Swap[CheckRun], MutUntrackedOrigin](unsafe_from_address=sh.checks)[]
-    ref models = Pointer[Swap[QueryModel], MutUntrackedOrigin](unsafe_from_address=sh.model)[]
+    var sh = Pointer[Shared, MutUnsafeUntrackedOrigin](unsafe_from_address=Int(arg))[]
+    ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=sh.cache)[]
+    ref runs = Pointer[Swap[CheckRun], MutUnsafeUntrackedOrigin](unsafe_from_address=sh.checks)[]
+    ref models = Pointer[Swap[QueryModel], MutUnsafeUntrackedOrigin](unsafe_from_address=sh.model)[]
     var interval = refresh_secs()
     var checked = Int64(0)
     var model_tried = Int64(0)
@@ -198,7 +198,7 @@ def main() raises:
     live_thread.detach()
     # /mcp's shared state; with a PostHog key, a thread sends its events.
     var mcp = new_mcp_state(getenv("POSTHOG_KEY"))
-    ref st = Pointer[McpState, MutUntrackedOrigin](unsafe_from_address=mcp)[]
+    ref st = Pointer[McpState, MutUnsafeUntrackedOrigin](unsafe_from_address=mcp)[]
     if st.events.on():
         var flusher = ThreadHandle.spawn[posthog_flusher](OpaquePtr(unsafe_from_address=Int(Pointer(to=st.events))))
         flusher.detach()

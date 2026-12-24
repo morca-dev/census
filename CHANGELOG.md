@@ -3,6 +3,23 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.42.0 - 2026-12-23
+
+- **The home page links to the latest This Week in Mojo**, and the growth charts show the last 3 months, the last 12 (the default) or all of them. (#320)
+
+## 1.41.0 - 2026-12-21
+
+- **A Blogs section in This Week in Mojo**: a new daily pipeline, blog_feeds, reads the followed blogs' feeds (Modular's and morca's to start) into the new tables `digest.blog_posts` and `digest.blog_feeds`. Each issue then lists the week's posts last, and the editor manages the feeds and hides posts at `/editor/blogs`. (#314)
+- **Builds again with pixi-build-mojo 0.3**: the tins, dista (0.9.4) and morca (0.52.3) move to releases that keep their precompiled packages, so CI builds its dependencies again. Also brings evloop 0.1.1, which keeps OpenSSL loaded for the life of the process (the TLS crash on macOS, evloop #1). (#315)
+
+**After deploying** (deploy.sh shows these and runs the commands):
+
+- blog_feeds (new) runs daily at 04:00 Pacific; to fill digest.blog_posts before the next weekly issue: morca backfill blog_feeds <today>.
+
+## 1.40.3 - 2026-12-21
+
+**Faster table scans**: a scan asks for each file's columns as soon as that file's own footer is in, instead of waiting for the slowest footer of its group.
+
 ## 1.40.2 - 2026-12-20
 
 - **Cheaper table scans**: reads from object storage keep their connections open and spread over them, so a scan of many small files takes less time and CPU. (#309)

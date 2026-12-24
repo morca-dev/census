@@ -13,7 +13,7 @@ from std.testing import TestSuite, assert_equal, assert_false, assert_true
 from std.time import perf_counter_ns, sleep
 
 from fetch import Download, HttpSettings
-from command import STDERR_MERGE, TIMED_OUT, command, git
+from command import TIMED_OUT, command, git
 from history import git_net, transient_git_error
 
 
@@ -243,7 +243,7 @@ def test_git_stall_is_detected() raises:
             args[i] = "http.lowSpeedTime=2"
     for a in ["clone", "--quiet", "--bare", _url("/stallhead/x.git"), dir]:
         args.append(a)
-    var r = git(args, 20_000, STDERR_MERGE)
+    var r = git(args, 20_000, .merge)
     assert_true(r[0] != 0 and r[0] != TIMED_OUT, String(r[0], " ", r[1]))
     assert_true(_secs(t0) < 10.0, String(_secs(t0)))
     assert_true(transient_git_error(r[1]), r[1])

@@ -23,12 +23,17 @@ from std.time import perf_counter_ns, sleep
 
 comptime TIMED_OUT = 124
 """`command`'s status for a command killed at its timeout (as `timeout(1)`)."""
-comptime STDERR_KEEP = 0
-"""Its standard error goes where this process's goes."""
-comptime STDERR_MERGE = 1
-"""Its standard error goes into the output, as `2>&1`."""
-comptime STDERR_DROP = 2
-"""Its standard error goes to `/dev/null`."""
+
+
+enum Stderr:
+    """Where a command's standard error goes."""
+
+    case keep
+    """Where this process's goes."""
+    case merge
+    """Into the output, as `2>&1`."""
+    case drop
+    """To `/dev/null`."""
 
 
 def _cstr(s: String) -> List[UInt8]:
@@ -97,7 +102,7 @@ def utf8_only(bytes: Span[UInt8, _]) -> String:
 def command(
     argv: List[String],
     timeout_ms: Int = 0,
-    stderr: Int = STDERR_KEEP,
+    stderr: Stderr = .keep,
     max_bytes: Int = -1,
 ) raises -> Tuple[Int, String]:
     """Runs `argv` to the end and returns its exit status and its output
@@ -135,14 +140,17 @@ def command(
             external_call["_exit", NoneType](c_int(126))
         var fd = external_call["fileno", c_int](f)
         _ = external_call["dup2", c_int](fd, c_int(1))
-        if stderr == STDERR_MERGE:
-            _ = external_call["dup2", c_int](fd, c_int(2))
-        elif stderr == STDERR_DROP:
-            var nf = external_call["fopen", Int](null_c.unsafe_ptr(), mode.unsafe_ptr())
-            if nf != 0:
-                _ = external_call["dup2", c_int](
-                    external_call["fileno", c_int](nf), c_int(2)
-                )
+        match stderr:
+            case .merge:
+                _ = external_call["dup2", c_int](fd, c_int(2))
+            case .drop:
+                var nf = external_call["fopen", Int](null_c.unsafe_ptr(), mode.unsafe_ptr())
+                if nf != 0:
+                    _ = external_call["dup2", c_int](
+                        external_call["fileno", c_int](nf), c_int(2)
+                    )
+            case .keep:
+                pass
         _ = external_call["execvp", c_int](args[0].unsafe_ptr(), ptrs.unsafe_ptr())
         external_call["_exit", NoneType](c_int(127))
     _ = args^
@@ -187,7 +195,7 @@ def _remove(path: String):
 def git(
     args: List[String],
     timeout_ms: Int = 0,
-    stderr: Int = STDERR_KEEP,
+    stderr: Stderr = .keep,
     max_bytes: Int = -1,
 ) raises -> Tuple[Int, String]:
     """`command` of `git` with `args`, never asking for credentials

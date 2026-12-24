@@ -1,7 +1,8 @@
 """The console's spotlight editor (`console_editor`) through the console's
 router: logging in through the morca UI (a stand-in,
 tests/fake_morca_ui.py), saving and ordering the queue
-(`spotlight_queue`, in a scratch directory), and what is refused."""
+(`spotlight_queue`, in a scratch directory), the blogs page
+(`/editor/blogs`, `blog_list`), and what is refused."""
 
 from std.memory.alloc import unsafe_alloc
 from std.os import getenv, setenv
@@ -18,6 +19,7 @@ from console_live import LiveData
 from console_routes import console_router
 from model import Library
 from querymodel import QueryModel
+from blog_list import load_feeds, load_hidden
 from spotlight_queue import load, load_all, queue_root
 from swap import Swap
 
@@ -227,6 +229,51 @@ def test_add_completes() raises:
     assert_true(
         "<datalist id=libraries><option value='acme/json'><option value='acme/http'></datalist>" in page
     )
+
+
+def test_blogs() raises:
+    var r = _router()
+    # Behind the login, as the spotlight pages.
+    var resp = r.serve(_req("GET", "/editor/blogs"))
+    assert_equal(resp.headers.get("Location"), "/editor/login?next=/editor/blogs")
+    resp = r.serve(_req("POST", "/editor/blogs", "action=hide&link=https%3A%2F%2Fa.test%2Fp"))
+    assert_equal(resp.status, 403)
+    var ck = _login(r)
+    var page = _body(r.serve(_req("GET", "/editor/blogs", cookie=ck)))
+    # The seeds, before the editor changes anything; no posts yet.
+    assert_true("https://www.modular.com/blog/rss.xml" in page, page)
+    assert_true("https://morca.dev/blog/rss.xml" in page, page)
+    assert_true("None yet: blog_feeds hasn't stored any." in page, page)
+    assert_true("<a href='/editor/blogs'>Blogs</a>" in page, page)
+    # Add, pause, resume, remove.
+    resp = r.serve(_req(
+        "POST", "/editor/blogs",
+        "action=add&url=https%3A%2F%2Fblog.test%2Fatom.xml&name=A+blog&site=https%3A%2F%2Fblog.test%2F", ck, ORIGIN,
+    ))
+    assert_equal(resp.headers.get("Location"), "/editor/blogs?msg=added")
+    var feeds = load_feeds(queue_root())
+    assert_equal(len(feeds), 3)
+    assert_equal(feeds[2].name, "A blog")
+    assert_equal(feeds[2].added_by, "marius")
+    resp = r.serve(_req("POST", "/editor/blogs", "action=add&url=https%3A%2F%2Fblog.test%2Fatom.xml&name=Again", ck, ORIGIN))
+    assert_equal(resp.headers.get("Location"), "/editor/blogs?msg=dup")
+    resp = r.serve(_req("POST", "/editor/blogs", "action=add&url=javascript%3Ax&name=Bad", ck, ORIGIN))
+    assert_equal(resp.headers.get("Location"), "/editor/blogs?msg=bad")
+    _ = r.serve(_req("POST", "/editor/blogs", "action=pause&url=https%3A%2F%2Fmorca.dev%2Fblog%2Frss.xml", ck, ORIGIN))
+    assert_false(load_feeds(queue_root())[1].active)
+    page = _body(r.serve(_req("GET", "/editor/blogs?msg=saved", cookie=ck)))
+    assert_true("Paused" in page, page)
+    assert_true("value='resume'" in page, page)
+    _ = r.serve(_req("POST", "/editor/blogs", "action=resume&url=https%3A%2F%2Fmorca.dev%2Fblog%2Frss.xml", ck, ORIGIN))
+    assert_true(load_feeds(queue_root())[1].active)
+    _ = r.serve(_req("POST", "/editor/blogs", "action=remove&url=https%3A%2F%2Fblog.test%2Fatom.xml", ck, ORIGIN))
+    assert_equal(len(load_feeds(queue_root())), 2)
+    # Hide and unhide a post.
+    resp = r.serve(_req("POST", "/editor/blogs", "action=hide&link=https%3A%2F%2Fwww.modular.com%2Fblog%2Fx", ck, ORIGIN))
+    assert_equal(resp.headers.get("Location"), "/editor/blogs?msg=saved")
+    assert_true("https://www.modular.com/blog/x" in load_hidden(queue_root()))
+    _ = r.serve(_req("POST", "/editor/blogs", "action=unhide&link=https%3A%2F%2Fwww.modular.com%2Fblog%2Fx", ck, ORIGIN))
+    assert_equal(len(load_hidden(queue_root())), 0)
 
 
 def test_logout() raises:

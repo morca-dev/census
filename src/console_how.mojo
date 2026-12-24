@@ -117,7 +117,11 @@ comptime HOW_PIPELINES = (
     " <code>GHARCHIVE_EVENTS</code> is on. It is filling every day since 2023-01-01, one"
     " day a run, oldest first, in about 1.5 to 3 minutes a day. Each hour's"
     " download has timeouts (for connecting, for a stalled read and for the whole"
-    " hour) and up to four retries with backoff.</li>"
+    " hour) and up to four retries with backoff. An hour the archive never"
+    " published is skipped and recorded in"
+    " <code>gharchive.missing_hours</code>.</li>"
+    "<li>gharchive_gaps looks for those hours for two weeks and loads the day"
+    " again when they appear.</li>"
     "<li>gharchive_index, a one-off run by hand, builds those three tables from"
     " <code>gharchive.events</code> for the days loaded before gharchive wrote"
     " them (days whose raw events were kept).</li>"
@@ -457,8 +461,8 @@ struct HowSite(Copyable, Handler):
     var live: Int
 
     def serve(self, req: Request) raises -> Response:
-        ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=self.cache)[]
-        ref lv = Pointer[Swap[LiveData], MutUntrackedOrigin](unsafe_from_address=self.live)[]
+        ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=self.cache)[]
+        ref lv = Pointer[Swap[LiveData], MutUnsafeUntrackedOrigin](unsafe_from_address=self.live)[]
         var held = sw.get()
         var live = lv.get()
         return how(req, by_the_numbers(numbers_of(held[], live[], now())))

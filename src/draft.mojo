@@ -285,15 +285,20 @@ def request_body(user: String) -> String:
     )
 
 
+union Reply(Copyable, Equatable, Writable):
+    """The model's answer, or why there is none."""
+
+    case content(String)
+    """The first choice's message content: the JSON asked for."""
+    case failed(String)
+    """The API's error message, or a finish reason other than `stop`."""
+
+
 @fieldwise_init
 struct Answer(Copyable, Movable):
     """What a chat completion reply said."""
 
-    var error: String
-    """Empty when `text` is the model's answer; else why not (the API's
-    error message, or a finish reason other than `stop`)."""
-    var text: String
-    """The first choice's message content: the JSON asked for."""
+    var reply: Reply
     var input_tokens: Int64
     var output_tokens: Int64
 
@@ -318,20 +323,20 @@ def parse_reply(status: Int, body: String) -> Answer:
         var message = text(b, field(b, err, "message"))
         if not message:
             message = text(b, err)
-        return Answer(String("HTTP ", status, ": ", message), String(), 0, 0)
+        return Answer(.failed(String("HTTP ", status, ": ", message)), 0, 0)
     var usage = field(b, all, "usage")
     var tokens_in = _int(b, field(b, usage, "prompt_tokens"))
     var tokens_out = _int(b, field(b, usage, "completion_tokens"))
     var choices = each(b, field(b, all, "choices"))
     if len(choices) == 0:
-        return Answer(String("no choice in the reply"), String(), tokens_in, tokens_out)
+        return Answer(.failed("no choice in the reply"), tokens_in, tokens_out)
     var finish = text(b, field(b, choices[0], "finish_reason"))
     if finish != "stop":
-        return Answer(String("finish_reason ", finish), String(), tokens_in, tokens_out)
+        return Answer(.failed(String("finish_reason ", finish)), tokens_in, tokens_out)
     var content = text(b, field(b, field(b, choices[0], "message"), "content"))
     if not content:
-        return Answer(String("no content in the reply"), String(), tokens_in, tokens_out)
-    return Answer(String(), content, tokens_in, tokens_out)
+        return Answer(.failed("no content in the reply"), tokens_in, tokens_out)
+    return Answer(.content(content^), tokens_in, tokens_out)
 
 
 def ask(user: String, tries: Int = 4) raises -> Answer:
@@ -444,12 +449,13 @@ def _links(bullet: Bullet, facts: List[Fact]) -> String:
                 continue
             var label: String
             var url = f.url.copy()
-            if f.kind == "changelog":
-                label = String("changelog")
-            elif f.kind == "commit":
-                label = String("`", f.sha[byte=:7], "`")
-            else:
-                label = f.title.copy()
+            match f.kind:
+                case "changelog":
+                    label = String("changelog")
+                case "commit":
+                    label = String("`", f.sha[byte=:7], "`")
+                case _:
+                    label = f.title.copy()
             if url in seen:
                 break
             seen.append(url.copy())
@@ -498,15 +504,16 @@ def render_body(draft: Draft, facts: List[Fact]) -> String:
                 releases += ", "
             releases += String("[", f.title, "](", f.url, ")")
     out += "## Nightlies and releases\n\n"
-    if len(nightlies) == 0:
-        out += "No nightly shipped this week.\n"
-    elif len(nightlies) == 1:
-        out += String("One nightly shipped: `", nightlies[0], "`.\n")
-    else:
-        out += String(
-            len(nightlies), " nightlies shipped, from `", nightlies[0], "` to `",
-            nightlies[len(nightlies) - 1], "`.\n",
-        )
+    match len(nightlies):
+        case 0:
+            out += "No nightly shipped this week.\n"
+        case 1:
+            out += String("One nightly shipped: `", nightlies[0], "`.\n")
+        case _:
+            out += String(
+                len(nightlies), " nightlies shipped, from `", nightlies[0], "` to `",
+                nightlies[len(nightlies) - 1], "`.\n",
+            )
     if releases.byte_length() > 0:
         out += String("\nReleased: ", releases, ".\n")
     return out^
@@ -560,14 +567,15 @@ def draft_week(week: String, start: Int64, facts: List[Fact]) raises -> Drafted:
         out.calls += 1
         out.input_tokens += a.input_tokens
         out.output_tokens += a.output_tokens
-        if a.error.byte_length() > 0:
-            out.error = a.error.copy()
-            continue
-        out.raw = a.text.copy()
-        try:
-            out.draft = parse_draft(a.text, facts)
-            out.error = String()
-            return out^
-        except e:
-            out.error = String(e)
+        match a.reply:
+            case .failed(error):
+                out.error = error.copy()
+            case .content(content):
+                out.raw = content.copy()
+                try:
+                    out.draft = parse_draft(content, facts)
+                    out.error = String()
+                    return out^
+                except e:
+                    out.error = String(e)
     return out^

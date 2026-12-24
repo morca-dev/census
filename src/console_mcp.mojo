@@ -584,30 +584,31 @@ def list_repos(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
     var limit = _int_arg(b, args, "limit", LIMIT_DEFAULT, LIMIT_MAX)
     var idx = List[Int]()
     var url = String(SITE_URL, "/repos")
-    if sort == "rising":
-        url = String(SITE_URL, "/")
-        for ref name in c.rising:
-            var i = _index_of(c, name)
-            if i >= 0 and _passes(c, i, version, category, active):
-                idx.append(i)
-    elif sort == "stars" or sort == "commits" or sort == "recent":
-        var q = ListQuery(
-            "stars" if sort == "stars" else ("commits30" if sort == "commits" else "lines"), False, version, active,
-            String(), False, category, incidental,
-        )
-        idx = select_repos(
-            q, c.lines, c.files, c.stars, c.buckets, c.active, c.families, c.news, c.commits30, c.forks,
-            c.used_by, c.categories, c.incidental,
-        )
-        if sort == "recent":
-            var last = List[Int64]()
-            for ref l in c.libs:
-                last.append(l.last_commit)
-            idx = _merge_sort(idx^, last, False)
-        else:
-            url = String(SITE_URL, list_url(q))
-    else:
-        raise Error("`sort` must be stars, commits, recent or rising.")
+    match sort:
+        case "rising":
+            url = String(SITE_URL, "/")
+            for ref name in c.rising:
+                var i = _index_of(c, name)
+                if i >= 0 and _passes(c, i, version, category, active):
+                    idx.append(i)
+        case "stars" | "commits" | "recent":
+            var q = ListQuery(
+                "stars" if sort == "stars" else ("commits30" if sort == "commits" else "lines"), False, version, active,
+                String(), False, category, incidental,
+            )
+            idx = select_repos(
+                q, c.lines, c.files, c.stars, c.buckets, c.active, c.families, c.news, c.commits30, c.forks,
+                c.used_by, c.categories, c.incidental,
+            )
+            if sort == "recent":
+                var last = List[Int64]()
+                for ref l in c.libs:
+                    last.append(l.last_commit)
+                idx = _merge_sort(idx^, last, False)
+            else:
+                url = String(SITE_URL, list_url(q))
+        case _:
+            raise Error("`sort` must be stars, commits, recent or rising.")
     var out = String(
         '{"as_of":', _as_of(c), ',"url":', js(url), ',"sort":', js(sort), ',"total":', len(idx),
         ',"incidental_left_out":', 0 if incidental and sort != "rising" else incidental_count(c), ',"results":[',
@@ -895,12 +896,15 @@ struct Outcome(Movable):
 
 def _json_response(status: Int, var body: String) raises -> Response:
     var reason = String("OK")
-    if status == 400:
-        reason = "Bad Request"
-    elif status == 413:
-        reason = "Content Too Large"
-    elif status == 429:
-        reason = "Too Many Requests"
+    match status:
+        case 400:
+            reason = "Bad Request"
+        case 413:
+            reason = "Content Too Large"
+        case 429:
+            reason = "Too Many Requests"
+        case _:
+            pass
     var resp = Response(status=status, reason=reason, body=List[UInt8](body.as_bytes()))
     resp.headers.set("Content-Type", "application/json")
     resp.headers.set("Cache-Control", "no-store")
@@ -948,7 +952,7 @@ def _query_vector(model: Int, c: Cache, q: String) -> List[Float32]:
     were embedded with; else empty (text search only), as the search page."""
     if model == 0 or q.byte_length() == 0:
         return List[Float32]()
-    ref models = Pointer[Swap[QueryModel], MutUntrackedOrigin](unsafe_from_address=model)[]
+    ref models = Pointer[Swap[QueryModel], MutUnsafeUntrackedOrigin](unsafe_from_address=model)[]
     var held = models.get()
     if not held[].ready() or held[].rev() != c.embed_rev:
         return List[Float32]()
@@ -1137,8 +1141,8 @@ struct McpSite(Copyable, Handler):
 
     def serve(self, req: Request) raises -> Response:
         var started = Int(perf_counter_ns())
-        ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=self.cache)[]
-        ref st = Pointer[McpState, MutUntrackedOrigin](unsafe_from_address=self.state)[]
+        ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=self.cache)[]
+        ref st = Pointer[McpState, MutUnsafeUntrackedOrigin](unsafe_from_address=self.state)[]
         var held = sw.get()
         var oc = Outcome()
         var resp: Response

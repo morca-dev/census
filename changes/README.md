@@ -43,3 +43,6 @@ sh scripts/changelog.sh 0.2.0   # the fragments, under "## 0.2.0 - <today>" in C
 and, once it's merged, the tag `v0.2.0` on its merge commit. The tag's CI
 pushes `ghcr.io/morca-dev/census:0.2.0` and makes the GitHub release, its notes
 the version's section of CHANGELOG.md. This README stays.
+
+The whole release, with beta brought up for it and deleted after, is in
+[docs/releasing.md](../docs/releasing.md).

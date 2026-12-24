@@ -25,6 +25,7 @@ from console_how import MORCA_UI
 from console_layout import _empty, _gone_mark, _help, _n, _page, _this_month
 from console_pages import page_json, page_line
 from console_list import _raw_query, incidental_title
+from console_weekly import weekly_teaser
 
 
 def _signed(v: Int64) -> String:
@@ -319,15 +320,16 @@ def _curve_card(
     )
 
 
-def _issues_card(ov: Overview, months: List[String]) -> String:
+def _issues_card(ov: Overview, months: List[String], start: Int) -> String:
     """Issues opened and closed and pull requests opened and merged per
     month, over `months` (the commits card's, which end with the last full
-    month); "" before mojo.issues has rows."""
+    month), the first of them `ov.months[start]`; "" before mojo.issues
+    has rows."""
     var n = len(months)
-    if len(ov.issues_opened) < n or n < 2:
+    if len(ov.issues_opened) < start + n or n < 2:
         return String()
     var total = Int64(0)
-    for k in range(n):
+    for k in range(start, start + n):
         total += ov.issues_opened[k] + ov.prs_opened[k]
     if total == 0:
         return String()
@@ -335,15 +337,85 @@ def _issues_card(ov: Overview, months: List[String]) -> String:
     var colors: List[String] = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)"]
     var series = List[List[Int64]]()
     for src in [ov.issues_opened.copy(), ov.issues_closed.copy(), ov.prs_opened.copy(), ov.prs_merged.copy()]:
-        var s = List[Int64]()
-        for k in range(n):
-            s.append(src[k])
-        series.append(s^)
+        series.append(_tail(src, start, n))
     return _curve_card(
         "Issues and PRs per month", months, names, series, colors, False,
         "From GitHub's issues list of each census repo (mojo.issues), to the last full month."
         " A repo counts once mojo_issues has read it.",
     )
+
+
+comptime DEFAULT_RANGE = "12m"
+"""The Growth charts' time range when `?range=` doesn't name one."""
+
+
+def _ranges() -> List[String]:
+    """The Growth charts' time ranges, `?range=`: the last 3 or 12 months, or
+    every month."""
+    return ["3m", "12m", "all"]
+
+
+def growth_range(req: Request) -> String:
+    """`?range=`, one of `_ranges()`; `DEFAULT_RANGE` when absent or unknown."""
+    var r = String(req.query_param("range"))
+    for ref k in _ranges():
+        if r == k:
+            return r^
+    return String(DEFAULT_RANGE)
+
+
+def range_months(r: String) -> Int:
+    """How many months range `r` shows; 0 for all of them."""
+    if r == "3m":
+        return 3
+    if r == "12m":
+        return 12
+    return 0
+
+
+def range_start(n: Int, r: String) -> Int:
+    """The first of `n` months that range `r` shows."""
+    var k = range_months(r)
+    return 0 if k == 0 or k >= n else n - k
+
+
+def _tail(xs: List[Int64], start: Int, n: Int) -> List[Int64]:
+    """`xs[start:start + n]`."""
+    var out = List[Int64](capacity=n)
+    for k in range(start, start + n):
+        out.append(xs[k])
+    return out^
+
+
+def _months_from(m: List[String], start: Int) -> List[String]:
+    var out = List[String](capacity=len(m) - start)
+    for k in range(start, len(m)):
+        out.append(m[k])
+    return out^
+
+
+def home_url(estimate: Bool, r: String, anchor: String = "") -> String:
+    """`/` with `?estimate=1` and `?range=` when not the defaults."""
+    var q = String()
+    if estimate:
+        q += "estimate=1"
+    if r != DEFAULT_RANGE:
+        q.write("&" if q else "", "range=", r)
+    return String("/", "?" if q else "", q, anchor)
+
+
+def _range_picker(estimate: Bool, r: String) -> String:
+    """The Growth charts' range links, the current one marked."""
+    var labels: List[String] = ["Last 3 months", "Last 12 months", "All"]
+    var h = String("<nav class=range aria-label='Time range of the growth charts'>")
+    var keys = _ranges()
+    for i in range(len(keys)):
+        h.write(
+            "<a href='", html_escape(home_url(estimate, keys[i], "#growth")), "'",
+            " aria-current=true" if keys[i] == r else "", ">", labels[i], "</a>",
+        )
+    h += "</nav>"
+    return h^
 
 
 def _as_of(ms: Int64) -> String:
@@ -392,10 +464,12 @@ def overview(req: Request, c: Cache) raises -> Response:
     try:
         ref ov = c.ov
         var estimate = req.query_param("estimate") == "1"
+        var rng = growth_range(req)
         var h = String(
             "<h1>Mojourney: the Mojo ecosystem census</h1><p class=lead>How the Mojo language is being used on GitHub:",
             " the repos that contain Mojo, found in GH Archive, with their whole git history",
             " read. An independent project, not affiliated with Modular.</p>",
+            weekly_teaser(c.weekly),
         )
         if ov.repos == 0:
             h.write(
@@ -498,7 +572,7 @@ def overview(req: Request, c: Cache) raises -> Response:
                 " (<em>*</em>) counts each. Click a slice for its repos.",
             ),
             "</h2><p class=sub>Counting <strong>", "detected and estimated versions" if estimate else "detected versions only",
-            "</strong>. <a href='", "/" if estimate else "/?estimate=1", "'>",
+            "</strong>. <a href='", html_escape(home_url(not estimate, rng)), "'>",
             "Show detected only" if estimate else "Add an estimate by date for repos with no version",
             "</a>",
             _help(
@@ -513,31 +587,37 @@ def overview(req: Request, c: Cache) raises -> Response:
         )
         # Growth.
         if len(ov.months) >= 2:
-            var m = ov.months.copy()
+            # The months `rng` shows: the last 3 or 12, or all.
+            var start = range_start(len(ov.months), rng)
+            var m = _months_from(ov.months, start)
             var single_color: List[String] = ["var(--ember)"]
             var lines_names: List[String] = ["Lines of Mojo"]
             var lines_series = List[List[Int64]]()
-            lines_series.append(ov.lines_series.copy())
+            lines_series.append(_tail(ov.lines_series, start, len(m)))
             var repos_names: List[String] = ["Repos"]
             var repos_series = List[List[Int64]]()
-            repos_series.append(ov.repos_series.copy())
+            repos_series.append(_tail(ov.repos_series, start, len(m)))
+            # Commits per month ends with the last full month, and shows as
+            # many months as the others.
+            var full = len(ov.months)
+            if full > 2 and ov.months[full - 1] == _this_month():
+                full -= 1
+            var cstart = range_start(full, rng)
+            var cm = List[String]()
+            for k in range(cstart, full):
+                cm.append(ov.months[k])
             var commits_names: List[String] = ["Commits"]
             var commits_series = List[List[Int64]]()
-            commits_series.append(ov.commits_series.copy())
-            # Commits per month ends with the last full month.
-            var cm = m.copy()
-            if len(cm) > 2 and cm[len(cm) - 1] == _this_month():
-                _ = cm.pop()
-                _ = commits_series[0].pop()
-            var issues_card = _issues_card(ov, cm)
+            commits_series.append(_tail(ov.commits_series, cstart, len(cm)))
+            var issues_card = _issues_card(ov, cm, cstart)
             h.write(
-                "<h2>Growth",
+                "<h2 id=growth>Growth",
                 _help(
                     "h-growth", "Growth",
                     "Monthly, from each repo's full git history, so the curves reach back before"
-                    " the census found the repos.",
+                    " the census found the repos. Pick the last 3 or 12 months, or all of them.",
                 ),
-                "</h2><div class=cols>",
+                "</h2>", _range_picker(estimate, rng), "<div class=cols>",
                 _curve_card(
                     "Lines of Mojo", m, lines_names, lines_series, single_color, False,
                     "Lines of Mojo at the end of each month, summed over every repo.", True,
@@ -558,7 +638,7 @@ def overview(req: Request, c: Cache) raises -> Response:
             var pixi = List[Int64]()
             var bazel = List[Int64]()
             var python = List[Int64]()
-            for k in range(len(m)):
+            for k in range(start, len(ov.months)):
                 var tot = (
                     ov.tool_none[k] + ov.tool_magic[k] + ov.tool_pixi[k]
                     + ov.tool_bazel[k] + ov.tool_python[k]

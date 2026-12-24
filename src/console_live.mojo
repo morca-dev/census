@@ -96,7 +96,7 @@ def _newer(a: LiveCommit, b: LiveCommit) -> Bool:
 def live_refresher(arg: OpaquePtr) -> OpaquePtr:
     """Reads mojo.live_commits again whenever its snapshot moved, every
     `LIVE_REFRESH_SECS`; `arg` is the address of a `Swap[LiveData]`."""
-    ref sw = Pointer[Swap[LiveData], MutUntrackedOrigin](unsafe_from_address=Int(arg))[]
+    ref sw = Pointer[Swap[LiveData], MutUnsafeUntrackedOrigin](unsafe_from_address=Int(arg))[]
     while True:
         try:
             var cur = sw.get()
@@ -227,7 +227,7 @@ struct LiveSite(Handler, Copyable):
     var json: Bool
 
     def serve(self, req: Request) raises -> Response:
-        ref sw = Pointer[Swap[LiveData], MutUntrackedOrigin](unsafe_from_address=self.swap)[]
+        ref sw = Pointer[Swap[LiveData], MutUnsafeUntrackedOrigin](unsafe_from_address=self.swap)[]
         var held = sw.get()
         if self.json:
             return live_json(held[])

@@ -111,19 +111,18 @@ def test_parse_reply() raises:
         '"usage":{"prompt_tokens":15950,"completion_tokens":8847,',
         '"completion_tokens_details":{"reasoning_tokens":7623}}}',
     ))
-    assert_equal(ok.error, "")
-    assert_equal(ok.text, "{\"intro\":\"x\"}")
+    assert_true(ok.reply == .content("{\"intro\":\"x\"}"))
     assert_equal(ok.input_tokens, 15950)
     assert_equal(ok.output_tokens, 8847)
     var cut = parse_reply(200, '{"choices":[{"message":{"content":"{"},"finish_reason":"length"}],"usage":{"prompt_tokens":5,"completion_tokens":16000}}')
-    assert_equal(cut.error, "finish_reason length")
+    assert_true(cut.reply == .failed("finish_reason length"))
     assert_equal(cut.output_tokens, 16000)
-    assert_equal(parse_reply(200, '{"choices":[],"usage":{}}').error, "no choice in the reply")
-    assert_equal(parse_reply(200, '{"choices":[{"message":{"content":null},"finish_reason":"stop"}]}').error, "no content in the reply")
+    assert_true(parse_reply(200, '{"choices":[],"usage":{}}').reply == .failed("no choice in the reply"))
+    assert_true(parse_reply(200, '{"choices":[{"message":{"content":null},"finish_reason":"stop"}]}').reply == .failed("no content in the reply"))
     var bad = parse_reply(401, '{"error":{"message":"invalid api key","code":"401"}}')
-    assert_equal(bad.error, "HTTP 401: invalid api key")
+    assert_true(bad.reply == .failed("HTTP 401: invalid api key"))
     var bare = parse_reply(400, '{"error":"model not found"}')
-    assert_equal(bare.error, "HTTP 400: model not found")
+    assert_true(bare.reply == .failed("HTTP 400: model not found"))
 
 
 comptime ANSWER = (

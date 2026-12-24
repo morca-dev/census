@@ -23,9 +23,15 @@ comptime KIT_FORM = "10325499"
 The page posts to it directly, as a plain HTML form styled like the site,
 rather than through Kit's embed script and styles; Kit then sends the
 confirmation email. Public, not a secret."""
-comptime ARCHIVE = 0
-comptime ONE = 1
-comptime FEED = 2
+enum WeeklyRoute:
+    """Which /weekly route a `WeeklySite` serves."""
+
+    case archive
+    """`/weekly`, every issue."""
+    case one
+    """`/weekly/:week`, one issue."""
+    case feed
+    """`/weekly/feed.xml`."""
 
 
 def _rfc822(micros: Int64) -> String:
@@ -117,7 +123,7 @@ def archive_body(issues: List[WeeklyIssue]) -> String:
         " from the census.</p>",
         signup_form(),
         _feed_link(),
-        "<p class=editor-link hidden><a href='/editor/spotlights'>Spotlight queue</a></p>",
+        "<p class=editor-link hidden><a href='/editor/spotlights'>Spotlight queue</a> · <a href='/editor/blogs'>Blogs</a></p>",
     )
     if len(issues) == 0:
         h += "<p>No issue yet.</p>"
@@ -155,6 +161,20 @@ def _dates(title: String) -> String:
     if title.startswith(PREFIX):
         return String(title[byte = PREFIX.byte_length() :])
     return title
+
+
+def weekly_teaser(issues: List[WeeklyIssue]) -> String:
+    """The home page's card for the latest issue (`issues` newest first):
+    its dates and summary, the whole card a link to it; empty before the
+    first issue."""
+    if len(issues) == 0:
+        return String()
+    ref w = issues[0]
+    return String(
+        "<a class=twim href='/weekly/", w.week, "'><b>This Week in Mojo</b><span>",
+        html_escape(_dates(w.title)), "</span><small>", html_escape(w.summary),
+        "</small><em>Read the issue &rarr;</em></a>",
+    )
 
 
 def _issue_nav(issues: List[WeeklyIssue], i: Int) -> String:
@@ -226,11 +246,10 @@ struct WeeklySite(Copyable, Handler):
 
     var cache: Int
     """The address of the `Swap[Cache]`, which lives as long as the process."""
-    var kind: Int
-    """`ARCHIVE`, `ONE` or `FEED`."""
+    var kind: WeeklyRoute
 
     def serve(self, req: Request) raises -> Response:
-        ref sw = Pointer[Swap[Cache], MutUntrackedOrigin](unsafe_from_address=self.cache)[]
+        ref sw = Pointer[Swap[Cache], MutUnsafeUntrackedOrigin](unsafe_from_address=self.cache)[]
         var held = sw.get()
         ref c = held[]
         if not c.ready:
@@ -239,11 +258,12 @@ struct WeeklySite(Copyable, Handler):
             cold.headers.set("Cache-Control", "no-store")
             return cold^
         var resp: Response
-        if self.kind == FEED:
-            resp = weekly_feed(c)
-        elif self.kind == ONE:
-            resp = weekly_issue_page(req, c)
-        else:
-            resp = weekly_page(req, c)
+        match self.kind:
+            case .feed:
+                resp = weekly_feed(c)
+            case .one:
+                resp = weekly_issue_page(req, c)
+            case .archive:
+                resp = weekly_page(req, c)
         resp.headers.set("Cache-Control", EDGE_CACHE if resp.status == 200 else "no-store")
         return resp^
