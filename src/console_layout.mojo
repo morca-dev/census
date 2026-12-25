@@ -321,7 +321,7 @@ def _page(
         "<span class=sep aria-hidden=true></span>",
         (
             "<a href='https://orca.mojourney.dev' rel=noopener title='The pipelines that build this census'>morca<span"
-            " class=arrow> &#8599;</span></a><a href='https://mlake.dev' rel=noopener>mlake.dev<span class=arrow>"
+            " class=arrow> &#8599;</span></a><a href='https://magmalake.dev' rel=noopener>magmalake.dev<span class=arrow>"
             " &#8599;</span></a></nav></div></header>"
         ),
         "<main><div class=wrap>",
@@ -329,10 +329,10 @@ def _page(
         "</div></main>",
         "<footer><div class=wrap><p>An independent project; Mojo is a trademark of Modular Inc.",
         " Data from <a href='https://www.gharchive.org' rel=noopener>GH Archive</a> and <a href='https://open-digger.cn' rel=noopener>OpenDigger</a>, read by the",
-        " mojo-census pipelines on <a href='https://orca.mojourney.dev' rel=noopener>morca</a>: the hour's",
+        " census pipelines on <a href='https://orca.mojourney.dev' rel=noopener>morca</a>: the hour's",
         " public GitHub events, the repositories with Mojo in them, and what their lock files",
         " say at each commit.</p>",
-        "<nav><a href='https://mlake.dev' rel=noopener>mlake.dev</a>",
+        "<nav><a href='https://magmalake.dev' rel=noopener>magmalake.dev</a>",
         "<a href='",
         FEEDBACK,
         "' rel=noopener>Feedback</a>",

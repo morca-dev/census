@@ -26,7 +26,7 @@ from console_live import LiveData
 from console_pages import page_line
 
 
-comptime MORCA_DOCS = "https://mlake.dev/s/orca/docs"
+comptime MORCA_DOCS = "https://morca.dev/docs"
 comptime MORCA_UI = "https://orca.mojourney.dev"
 comptime GH = "https://github.com/magmalake"
 comptime GH_CENSUS = "https://github.com/morca-dev/census"
@@ -34,9 +34,9 @@ comptime GH_MORCA = "https://github.com/morca-dev/morca"
 
 comptime HOW_LEAD = (
     "<div class=prose><p class=lead>Mojourney, the Mojo ecosystem census, is a"
-    " handful of pipelines and this site, all Mojo. The pipelines run on <a href='"
+    " set of pipelines and this site, all Mojo. The pipelines run on <a href='"
     + MORCA_DOCS
-    + "' rel=noopener>morca</a>, magmalake's pipeline orchestrator, and write"
+    + "' rel=noopener>morca</a>, a pipeline orchestrator in Mojo, and write"
     " Apache Iceberg tables to Hetzner Object Storage (S3-compatible) with <a"
     " href='"
     + GH
@@ -44,7 +44,7 @@ comptime HOW_LEAD = (
     + GH
     + "/parquet.mojo' rel=noopener>parquet.mojo</a>; this site reads the"
     " tables. The story behind it is in <a"
-    " href='https://mlake.dev/blog/introducing-mojourney'"
+    " href='https://morca.dev/blog/introducing-mojourney/'"
     " rel=noopener>Introducing Mojourney</a>.</p></div>"
 )
 
@@ -54,24 +54,23 @@ comptime DIAGRAM = """flowchart TB
   git([git repositories])
   subgraph server [Hetzner CAX21]
     sched[morca scheduler and UI, Postgres]
-    local[gharchive, mojo_repos, mojo_stats]
-    sched -. starts .-> local
-  end
-  subgraph mac [Mac: morca remote worker]
-    remote[mojo_history, mojo_versions, mojo_activity]
+    archive[gharchive, mojo_activity]
+    github[mojo_repos, mojo_stats, mojo_issues, mojo_live]
+    clones[mojo_history, mojo_versions, mojo_refresh]
+    sched -. starts .-> archive & github & clones
   end
   lake[(Iceberg tables in Hetzner Object Storage)]
   site([mojourney.dev])
-  gha & api --> local
-  git --> remote
-  remote -. claims runs over HTTPS .-> sched
-  local & remote --> lake
+  gha --> archive
+  api --> github
+  git --> clones
+  archive & github & clones --> lake
   lake -- read by --> site
-  class local,remote pipe
+  class archive,github,clones pipe
   class lake ice
   class gha,api,git,site ext
 """
-"""The machines, the pipelines on them and where the data goes, as Mermaid. The page has it in
+"""The server, the main pipelines on it and where the data goes, as Mermaid. The page has it in
 a `<pre class=mermaid>` (escaped), which `MERMAID_JS` draws; without
 JavaScript it reads as text."""
 
@@ -98,15 +97,15 @@ comptime HOW_PIPELINES = (
     "<div class=prose>"
     "<p class='mute note'>Rounded boxes are the sources and this site,"
     " rectangles the pipelines and morca, cylinders storage; dotted arrows are"
-    " morca starting runs, on the server itself and on the Mac, which claims"
-    " them over HTTPS. Each pipeline and table is under <a href='#tables'>The"
+    " morca starting runs. It shows the main pipelines; each pipeline and table"
+    " is under <a href='#tables'>The"
     " tables</a>. On a narrow screen, scroll it sideways.</p>"
     "<h2>The pipelines</h2><ul><li><a href='"
     + MORCA_UI
     + "/pipelines/gharchive' rel=noopener>gharchive</a> loads <a"
     " href='https://www.gharchive.org' rel=noopener>GH Archive</a>, every public"
     " GitHub event an hour at a time, daily at 03:00 UTC for the day before. Each"
-    " hour is a <a href='https://mlake.dev/s/dista/docs' rel=noopener>dista</a>"
+    " hour is a <a href='https://morca.dev/dista/docs/' rel=noopener>dista</a>"
     " task that downloads, gunzips and parses the hour as it streams in, and"
     " builds the hour's rows of <code>gharchive.candidates</code> (events that"
     " hint at Mojo), <code>gharchive.repo_hour</code> (event counts per"
@@ -114,8 +113,10 @@ comptime HOW_PIPELINES = (
     " each hour as it is parsed; the step commits those three tables once a"
     " day. The raw events are kept, as Parquet files of"
     " <code>gharchive.events</code> committed an hour at a time, only when"
-    " <code>GHARCHIVE_EVENTS</code> is on. It is filling every day since 2023-01-01, one"
-    " day a run, oldest first, in about 1.5 to 3 minutes a day. Each hour's"
+    " <code>GHARCHIVE_EVENTS</code> is on, which it isn't here. It has every day since"
+    " 2023-01-01, one day a run, in about 1.5 to 3 minutes a day; days from"
+    " 2026-09-07 on are read from <a href='https://open-digger.cn'"
+    " rel=noopener>OpenDigger</a>'s copy of the archive. Each hour's"
     " download has timeouts (for connecting, for a stalled read and for the whole"
     " hour) and up to four retries with backoff. An hour the archive never"
     " published is skipped and recorded in"
@@ -202,13 +203,43 @@ comptime HOW_PIPELINES = (
     " <code>src/deps.mojo</code>: magmalake/flare_mlake of ehsanmok/flare,"
     " json_mlake of ehsanmok/json, mozz_mlake of ehsanmok/mozz, zstd.mojo of amarbaro/mojo-libs), an entry"
     " added only when the republish's description or README says what it"
-    " republishes.</li></ul>"
+    " republishes.</li>"
+    "<li><a href='"
+    + MORCA_UI
+    + "/pipelines/mojo_issues' rel=noopener>mojo_issues</a> fetches each repo's new and"
+    " changed issues and pull requests from the GitHub API into"
+    " <code>mojo.issues</code>, daily at 08:00 UTC.</li>"
+    "<li><a href='"
+    + MORCA_UI
+    + "/pipelines/mojo_live' rel=noopener>mojo_live</a> asks GitHub every 20 minutes"
+    " which default branches moved and records their new commits in"
+    " <code>mojo.live_commits</code>, for the <a href='/live'>Live</a> page.</li>"
+    "<li><a href='"
+    + MORCA_UI
+    + "/pipelines/mojo_embed' rel=noopener>mojo_embed</a> embeds each repo's name,"
+    " description and topics into <code>mojo.repo_embeddings</code>, on the CPU,"
+    " daily at 07:00 UTC and only where the text changed, for similar repos and"
+    " search.</li>"
+    "<li><a href='"
+    + MORCA_UI
+    + "/pipelines/blog_feeds' rel=noopener>blog_feeds</a> reads the followed blogs'"
+    " feeds daily, and "
+    "<a href='"
+    + MORCA_UI
+    + "/pipelines/weekly_digest' rel=noopener>weekly_digest</a> writes each"
+    " issue of <a href='/weekly'>This Week in Mojo</a> on Mondays.</li>"
+    "<li><a href='"
+    + MORCA_UI
+    + "/pipelines/activity_watch' rel=noopener>activity_watch</a> checks every morning"
+    " that mojo_activity is keeping up, and fails, which alerts us, when it"
+    " isn't.</li></ul>"
     "<p>Clones, in mojo_history, mojo_versions and mojo_refresh, have a time limit, retries"
     " with backoff and a minimum transfer speed; a repository that still fails"
     " is logged and skipped for that run.</p>"
     "<h2>morca and the site</h2>"
     "<p>morca's scheduler starts each run: on a schedule (gharchive daily,"
-    " mojo_stats daily too, mojo_live and mojo_refresh hourly), when a table it watches gains a snapshot (the sensors"
+    " mojo_stats daily too, mojo_live and mojo_refresh hourly, weekly_digest on"
+    " Mondays), when a table it watches gains a snapshot (the sensors"
     " and the keyed pipelines), or to fill days not run yet. It keeps the runs,"
     " their steps, attempts and logs in Postgres, and its UI at <a href='"
     + MORCA_UI
@@ -222,17 +253,17 @@ comptime HOW_PIPELINES = (
     " repos by what they gained in the last 30 days: stars + 3 &times; forks + 5"
     " &times; the census repos that use it.</p>"
     "<h2>It runs on a tiny machine</h2>"
-    "<p>The site, Postgres, the morca scheduler and its UI, and most pipelines'"
+    "<p>The site, Postgres, the morca scheduler and its UI, and every pipeline's"
     " runs and workers run on one Hetzner CAX21: an ARM server with 4 vCPU,"
     " 8 GB of RAM, an 80 GB disk and a 50 GB volume, for a fixed &euro;12.49 a"
     " month. The warehouse, every table above, is in Hetzner Object Storage. An"
-    " hour of GH Archive in flight takes about 450 MB, so the import works on a"
-    " few hours at a time.</p>"
-    "<p>The git-heavy pipelines, <code>mojo_history</code>,"
-    " <code>mojo_versions</code> and <code>mojo_activity</code>, run on a second"
-    " machine, an Apple-silicon Mac, as a morca remote worker: it claims their"
-    " runs over HTTPS and needs no database access. Everything else stays on the"
-    " CAX21.</p>"
+    " hour of GH Archive in flight takes about 200 MB, and the import works on two"
+    " hours at a time.</p>"
+    "<p>While the days since 2023 were loading, <code>mojo_history</code>,"
+    " <code>mojo_versions</code> and <code>mojo_activity</code> ran on a second"
+    " machine, an Apple-silicon Mac, as a morca remote worker, which claims runs"
+    " over HTTPS and needs no database access. They moved back to the server on"
+    " 2026-11-09.</p>"
     "<figure class=shot><img src='"
     + HETZNER_SERVER_WEBP
     + "' width=1200 height=232 alt='The server in"
@@ -271,7 +302,7 @@ comptime HOW_PIPELINES = (
     " is <a href='"
     + GH_CENSUS
     + "' rel=noopener>morca-dev/census</a>, and the <a"
-    " href='https://mlake.dev/getting-started/' rel=noopener>getting-started"
+    " href='https://morca.dev/getting-started/' rel=noopener>getting-started"
     " guide</a> builds it from scratch.</p>"
     "<p>How the pipelines got faster, with the measurements, is on the <a"
     " href='/how/optimizations'>Optimizations</a> tab.</p></div>"
@@ -525,7 +556,7 @@ def optimizations(req: Request) raises -> Response:
     var h = _how_head("optimizations")
     h.write(
         "<p class=lead>The census runs on one Hetzner CAX21 (4 ARM vCPUs, 8 GB, &euro;12.49 a month),",
-        " with a Mac as a morca remote worker for the git histories. There gharchive loads a day of",
+        " and a Mac ran the git histories as a morca remote worker until the backfill was done. There gharchive loads a day of",
         " GH Archive in about 1.5&ndash;3 minutes, peaking at 731 MB at the median and 801 MB at most,",
         " with about 2.4 cores busy (",
         _link(String(MORCA_UI, "/pipelines/gharchive"), "its Resources card"),
