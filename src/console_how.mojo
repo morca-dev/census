@@ -48,7 +48,7 @@ comptime HOW_LEAD = (
     " rel=noopener>Introducing Mojourney</a>.</p></div>"
 )
 
-comptime DIAGRAM = """flowchart TB
+comptime DIAGRAM = """flowchart LR
   gha([GH Archive])
   api([GitHub API])
   git([git repositories])
