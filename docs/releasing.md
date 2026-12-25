@@ -10,17 +10,29 @@ bucket are billed.
 
 The deploy scripts are morca's `deploy/hetzner` (the `morca-hetzner-<version>`
 package; [morca's docs/hetzner.md](https://github.com/morca-dev/morca/blob/main/docs/hetzner.md)),
-at least the version the image's `dev.morca.hetzner-min` label names, and at
-least **0.39.1** to promote: an older `promote.sh` can leave production's
-console on its old version. Each morca release attaches them; run the scripts
-from the folder this makes:
+at least the version the image's `dev.morca.hetzner-min` label names, at
+least **0.39.1** to promote (an older `promote.sh` can leave production's
+console on its old version), and at least **0.39.2** to bring beta up (an older
+`up.sh` can't bring it back on its kept database). Each morca release attaches
+them; run the scripts from the folder this makes, whose name has the version:
 
 ```sh
 curl -fsSL https://github.com/morca-dev/morca/releases/latest/download/morca-hetzner.tar.gz | tar -xz
 ```
 
-Beta's settings are `ops-secrets/dev/hetzner.env`; run them where its hcloud context
-(`orca-dev`) and its SOPS key are.
+If the latest release's are older than that, run them from `deploy/hetzner` in a
+checkout of morca's main.
+
+Beta's settings are `ops-secrets/dev/hetzner.env`. Steps 1 to 3 and 5 run on the
+Mac mini (bgent) or the laptop: both have beta's hcloud context (`orca-dev`)
+and a SOPS key for `dev/`. Step 4 is the laptop's alone. A machine whose ssh key
+isn't the one `hetzner.env` names says so in its own
+`~/.config/morca-hetzner/orca-dev.local.env`, as the Mac mini does:
+
+```sh
+SSH_PUBLIC_KEY_FILE=$HOME/.ssh/beta_ed25519.pub
+SSH_PRIVATE_KEY_FILE=$HOME/.ssh/beta_ed25519
+```
 
 ```sh
 export HETZNER_ENV=$HOME/dev/morca-dev/ops-secrets/dev/hetzner.env   # beta, in this shell only
@@ -51,9 +63,12 @@ Step 5 keeps it so; check it first.
 On the existing Volume `up.sh` needs no restore and no `morca user add`: the
 database, users and registered pipelines are the last release's. It makes
 the server (cloud-init mounts the Volume; it is never formatted again),
-writes the settings and secrets, and starts the stack. Starting at
+lets in the stack's ssh key (the laptop's, which `promote.sh` needs) and the key
+of the machine that runs it, writes the settings and secrets, starts the stack,
+and gives the database the new server's password. Starting at
 production's tag first means the next step is the upgrade production will
-make. Wait for `up: done` and for
+make. `up: done` is printed even when the check before it failed, so look for
+`check: all ok` above it, and for
 `curl -s -o /dev/null -w '%{http_code}\n' https://orca-beta.mojourney.dev/healthz`
 to say 200 (the Cloudflare tunnel doesn't depend on the server's address).
 
