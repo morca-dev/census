@@ -1,1 +1,0 @@
-- **An hour the archive never published no longer stops gharchive**: the day loads without it, the hour is recorded in `gharchive.missing_hours`, and the new gharchive_gaps loads the day again if it appears. (#324)
