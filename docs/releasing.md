@@ -101,6 +101,13 @@ export HETZNER_ENV=$HOME/dev/morca-dev/ops-secrets/prod/hetzner.env
 `promote.sh` asks beta for its last check (`morca-stack checked`), so beta must
 still be up here.
 
+Beta's new server can have the old one's address, and then ssh on the laptop
+refuses it, as its host key changed. Forget the old key first:
+
+```sh
+ssh-keygen -R <beta's address> -f ~/.local/state/morca-hetzner/known_hosts
+```
+
 Then check production, the pipelines and the console separately, as each has
 a tag of its own:
 
