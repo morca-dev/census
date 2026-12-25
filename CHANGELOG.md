@@ -3,6 +3,14 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.43.0 - 2026-12-25
+
+- **An hour the archive never published no longer stops gharchive**: the day loads without it, the hour is recorded in `gharchive.missing_hours`, and the new gharchive_gaps loads the day again if it appears. (#324)
+
+- **Resuming a cancelled run after an expiry no longer commits its data twice**: morca 0.53.0 keeps such a run's snapshots for 30 days; also iceberg 0.17.0, and at least 8 MB of stack for every thread. (#325)
+
+- **"How it works" describes the census as it runs now**: every pipeline on the one server, the ones it left out, and links to morca.dev and magmalake.dev in place of mlake.dev. (#328)
+
 ## 1.42.0 - 2026-12-23
 
 - **The home page links to the latest This Week in Mojo**, and the growth charts show the last 3 months, the last 12 (the default) or all of them. (#320)
