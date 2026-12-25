@@ -10,8 +10,16 @@ bucket are billed.
 
 The deploy scripts are morca's `deploy/hetzner` (the `morca-hetzner-<version>`
 package; [morca's docs/hetzner.md](https://github.com/morca-dev/morca/blob/main/docs/hetzner.md)),
-at least the version the image's `dev.morca.hetzner-min` label names. Beta's
-settings are `ops-secrets/dev/hetzner.env`; run them where its hcloud context
+at least the version the image's `dev.morca.hetzner-min` label names, and at
+least **0.39.1** to promote: an older `promote.sh` can leave production's
+console on its old version. Each morca release attaches them; run the scripts
+from the folder this makes:
+
+```sh
+curl -fsSL https://github.com/morca-dev/morca/releases/latest/download/morca-hetzner.tar.gz | tar -xz
+```
+
+Beta's settings are `ops-secrets/dev/hetzner.env`; run them where its hcloud context
 (`orca-dev`) and its SOPS key are.
 
 ```sh
@@ -78,6 +86,23 @@ export HETZNER_ENV=$HOME/dev/morca-dev/ops-secrets/prod/hetzner.env
 `promote.sh` asks beta for its last check (`morca-stack checked`), so beta must
 still be up here.
 
+Then check production, the pipelines and the console separately, as each has
+a tag of its own:
+
+- the deploy ends with `check: all ok`, and its `check:` lines for the
+  scheduler and the console both name `X.Y.Z`;
+- https://orca.mojourney.dev/healthz and https://mojourney.dev answer 200, and
+  `pixi run morca --remote orca.mojourney.dev status` shows the pipelines as
+  expected, none newly paused or failed;
+- https://mojourney.dev/how shows the new version (it is cached for up to half
+  an hour; add `?x=1` or the like to get past that).
+
+If the console is still on the old version, with production's settings:
+
+```sh
+./deploy.sh X.Y.Z console=-   # "-": the console follows the main tag from now on
+```
+
 ## 5. Delete beta's server
 
 Once production runs `X.Y.Z` and its check passed, record the tag beta's
@@ -86,6 +111,8 @@ database is at, then delete the server:
 ```sh
 # in ops-secrets: dev/hetzner.env's MORCA_TAG=X.Y.Z, committed and pushed
 export HETZNER_ENV=$HOME/dev/morca-dev/ops-secrets/dev/hetzner.env
+./backup.sh                                          # a last backup, to the bucket
+hcloud --context orca-dev server shutdown orca-dev --wait   # Postgres stops cleanly
 ./down.sh --yes
 hcloud --context orca-dev server list   # orca-dev is gone; orca-dev-data stays
 ```
@@ -95,3 +122,19 @@ If the release has to be rolled back, bring beta up again (step 2) to try the
 fix before promoting it.
 
 Tell the other sessions when beta goes up and when it's deleted.
+
+## Shipping a commit without a release
+
+For a fix that shouldn't wait for a release, as `57f18ab` on 2026-12-24. CI
+pushes an image for each commit on the `dev` branch, tagged with its short
+sha, so:
+
+1. Merge the fix to `main`, then merge `main` into `dev` and push it. Check
+   first that `dev` has nothing that isn't on `main`, as it would ship too.
+2. Wait for `dev`'s CI to pass and `ghcr.io/morca-dev/census:<sha>` to exist.
+3. Follow steps 2 to 5 above with `<sha>` in place of `X.Y.Z`.
+
+`deploy.sh` runs and shows upgrade steps only for a version, so a commit's are
+skipped: look in `changes/` for `[[step]]` entries and do them by hand. The
+next release prints its steps as usual, these included. Production shows the
+sha as its version until then.
