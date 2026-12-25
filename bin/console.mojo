@@ -27,7 +27,7 @@ are logged and the footer says so. `/checks` shows the last run.
 The per-repo data (commits, migrations, releases, activity) and the
 Migrations page are read and rendered at the same time.
 
-The look follows mlake.dev: its warm-ash neutrals, ember accent and lake
+The look follows magmalake.dev: its warm-ash neutrals, ember accent and lake
 links, on the system font stack (no external fonts or scripts).
 """
 

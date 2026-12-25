@@ -207,6 +207,18 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   it in `mojo.dep_names` (asked again after 30 days, an error the next day,
   keeping its last answer): such a name, like `requests` or `sqlite`, is
   conda-forge's package and isn't matched.
+- **`pipelines/mojo_issues.mojo`**: daily at 08:00 UTC (daily partitions
+  from 2026-11-11), each repository's issues and pull requests from the
+  GitHub API into `mojo.issues`, one row each as GitHub had it last. A run
+  asks for what changed since the newest `updated_at` it has for the
+  repository, or for everything the first time, at most
+  `MOJO_ISSUES_MAX_PAGES` (100) pages of 100 a repository and run.
+- **`pipelines/activity_watch.mojo`**: daily at 05:15 Pacific, production
+  only. It writes nothing: it fails when `mojo.activity`'s newest day is more
+  than two days old, so the scheduler's run-failed alert says mojo_activity
+  has fallen behind.
+- **`pipelines/ballast.mojo`**: dev stack only, run by hand. It holds a set
+  amount of memory and cores, to check the memory morca learns to ask for.
 - **`pipelines/mojo_embed.mojo`**: daily at 07:00 UTC (daily partitions
   from 2026-11-10), a sentence embedding of each repository's name,
   description and topics into `mojo.repo_embeddings` (384 float32 values,

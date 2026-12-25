@@ -1,0 +1,1 @@
+- **"How it works" describes the census as it runs now**: every pipeline on the one server, the ones it left out, and links to morca.dev and magmalake.dev in place of mlake.dev. (#328)
