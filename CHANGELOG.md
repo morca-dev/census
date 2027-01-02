@@ -3,6 +3,10 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.53.2 - 2027-01-02
+
+- **Morca 0.58.0**: the image is now built, tested and released by morca's shared CI workflows; nothing changes in how the census runs (#375).
+
 ## 1.53.1 - 2026-12-31
 
 - **Morca 0.57.1**: TLS to the object store comes from the `tls` package, so a server that closes a connection during a request is an error and no longer ends the process (#372).

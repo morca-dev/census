@@ -55,7 +55,7 @@
 # glibc as the runtime image, which is Debian 12's too, and apt reaches
 # Debian's mirrors rather than archive.ubuntu.com, whose DNS failed for CI on
 # 2026-11-11 (the default tag is Ubuntu noble).
-ARG MORCA_VERSION=0.57.1
+ARG MORCA_VERSION=0.58.0
 ARG MORCA_RUNTIME=ghcr.io/morca-dev/morca-runtime
 FROM ${MORCA_RUNTIME}:${MORCA_VERSION} AS runtime
 

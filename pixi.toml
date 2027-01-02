@@ -95,7 +95,7 @@ hashes-mojo = { git = "https://github.com/magmalake/hashes.mojo.git", rev = "979
 iceberg-mojo = { git = "https://github.com/magmalake/iceberg.mojo.git", rev = "214748d909effbae734f48ed277c70b025176953" }
 # The image is built on this morca's runtime image: move MORCA_VERSION in
 # Dockerfile.morca with it.
-morca-mojo = { git = "https://github.com/morca-dev/morca.git", rev = "22fe9d3666431617fd62ebbf03328816c46a5551" }
+morca-mojo = { git = "https://github.com/morca-dev/morca.git", rev = "a4e8c83d0a5342cf98f98213d3cc0fd90cbf49ee" }
 # mojo_embed's sentence embeddings; brings max-core (its matmul kernels).
 encoder-mojo = { git = "https://github.com/magmalake/encoder.mojo.git", rev = "4c0888059412b4bfe464b3f595b22b954c836e6f" }
 postgresql = ">=18.4,<19"
