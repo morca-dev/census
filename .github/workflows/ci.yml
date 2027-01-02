@@ -1,8 +1,8 @@
 name: CI
 
 # What every morca project's CI does is morca's reusable workflows (morca
-# docs/project-ci.md), called at one commit of it: move them with pixi.toml's
-# morca. This one is main after 0.57.1, the first with `compile-cache`.
+# docs/project-ci.md), called at one release of it: move them with pixi.toml's
+# morca. 0.58.0 is the first with `compile-cache`.
 on:
   push:
     # dev: the branch the deployed images come from (morca
@@ -16,7 +16,7 @@ jobs:
   # Build every program and run the tests, as on a laptop: on arm64 (Hetzner's
   # CAX) and amd64 (x86 servers and clouds).
   test-arch:
-    uses: morca-dev/morca/.github/workflows/project-test.yml@9ee4ccce4fe3cf364548bb16ac98e22e6bdc01c9
+    uses: morca-dev/morca/.github/workflows/project-test.yml@v0.58.0
     permissions:
       contents: read
     with:
@@ -29,7 +29,7 @@ jobs:
   # compile cache (#153) pull requests start from. Nothing pushes latest any
   # more: it stays at main's last image.
   image-arch:
-    uses: morca-dev/morca/.github/workflows/project-image.yml@9ee4ccce4fe3cf364548bb16ac98e22e6bdc01c9
+    uses: morca-dev/morca/.github/workflows/project-image.yml@v0.58.0
     permissions:
       contents: read
       packages: write
@@ -70,7 +70,7 @@ jobs:
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [test, image]
-    uses: morca-dev/morca/.github/workflows/project-release.yml@9ee4ccce4fe3cf364548bb16ac98e22e6bdc01c9
+    uses: morca-dev/morca/.github/workflows/project-release.yml@v0.58.0
     permissions:
       contents: write
     with:
