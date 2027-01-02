@@ -44,7 +44,7 @@ export HETZNER_ENV=$HOME/dev/morca-dev/ops-secrets/dev/hetzner.env   # beta, in 
 ## 1. The release PR
 
 ```sh
-sh scripts/changelog.sh X.Y.Z      # changes/ into CHANGELOG.md and upgrade.toml
+shelf changes release X.Y.Z        # changes/ into CHANGELOG.md and upgrade.toml
 gh pr create --label no-changelog   # the label, or the fragment check fails
 ```
 

@@ -4,7 +4,7 @@
 # between: a `manual` step is confirmed by hand, a `run` step (a morca command)
 # is run in the scheduler after the pipelines are registered.
 #
-# Written by scripts/changelog.sh from changes/*.after.toml (changes/README.md);
+# Written by `shelf changes release` from changes/*.after.toml (changes/README.md);
 # newest release first.
 
 [[version]]

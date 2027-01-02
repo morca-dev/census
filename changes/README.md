@@ -31,13 +31,13 @@ run = "morca backfill --rerun mojo_retool @all"   # a morca command, run in the 
 
 One `key = "value"` per line. The release writes them into `upgrade.toml`
 (shipped in the image for deploy.sh, morca#323) and into the version's
-changelog section, under "Before deploying" and "After deploying".
+changelog section, under "Before deploying" and "After deploying". CI's
+`shelf changes check` fails on a step the deploy would refuse.
 
-The census isn't a tin, so `shelf release` doesn't release it. A release is a
-PR that runs
+A release is a PR that runs (shelf 0.11.0 or later)
 
 ```sh
-sh scripts/changelog.sh 0.2.0   # the fragments, under "## 0.2.0 - <today>" in CHANGELOG.md
+shelf changes release 0.2.0   # the fragments, under "## 0.2.0 - <today>" in CHANGELOG.md
 ```
 
 and, once it's merged, the tag `v0.2.0` on its merge commit. The tag's CI
