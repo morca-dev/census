@@ -78,6 +78,7 @@ footer nav{display:flex;gap:16px;margin-left:auto}
 footer .ver{color:var(--muted);font-variant-numeric:tabular-nums}
 footer a{color:var(--muted)}footer a:hover{color:var(--text)}
 footer .notice{flex-basis:100%;max-width:none;color:var(--ember)}
+.scope{display:flex;flex-shrink:0;font-size:13px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);overflow:hidden}.scope a{color:var(--muted);padding:4px 10px;white-space:nowrap}.scope a+a{border-left:1px solid var(--border-strong)}.scope a:hover{color:var(--text);text-decoration:none}.scope a[aria-current=true]{color:var(--text);background:var(--ember-wash);font-weight:600}
 .search{flex:1;max-width:300px;min-width:0}
 .search input{width:100%;font:inherit;font-size:14px;color:var(--text);background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:5px 10px}
 .search input:focus{outline:2px solid var(--lake);outline-offset:1px}
@@ -109,6 +110,7 @@ a.kpi:hover{border-color:var(--border-strong);text-decoration:none}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:16px}
 .cols>div{min-width:0}.cols .tbl{overflow-x:auto}.cols .tbl th{position:static}
 .card h3{margin:0 0 4px;font-size:15px;font-weight:600}
+.card.to{position:relative}.card.to:hover{border-color:var(--border-strong)}.card.to h3>a{color:inherit}.card.to h3>a::after{content:"";position:absolute;inset:0;border-radius:var(--radius)}.card.to .hq{z-index:1}
 .card .donut{max-width:240px;margin:4px auto}
 .donut text{fill:var(--muted);font:11px var(--mono)}
 .donut text.big{fill:var(--text);font:700 30px ui-sans-serif,system-ui,sans-serif}
@@ -143,7 +145,7 @@ th[aria-sort] a{color:var(--text)}
 .diagram .node.ext rect{fill:var(--bg-alt)!important}
 .lineage{margin:20px auto 8px;max-width:436px}
 .shot{margin:16px 0}.shot img{display:block;width:100%;height:auto;border-radius:var(--radius-sm);border:1px solid var(--border)}.shot figcaption{color:var(--muted);font-size:13px;margin-top:6px}
-@media (max-width:640px){.kpi>span{font-size:22px}.top .wrap{gap:12px;flex-wrap:wrap;height:auto;padding-block:8px}.search{order:3;flex-basis:100%;max-width:none}.top nav{gap:12px}.top nav .sep,.top nav .arrow{display:none}.brand{font-size:15px}h1{font-size:24px}th,td{padding:9px 10px}main{padding-top:24px}footer nav{margin-left:0}}
+@media (max-width:640px){.kpi>span{font-size:22px}.top .wrap{gap:12px;flex-wrap:wrap;height:auto;padding-block:8px}.scope{order:3}.search{order:4;flex-basis:50%;max-width:none}.top nav{gap:12px}.top nav .sep,.top nav .arrow{display:none}.brand{font-size:15px}h1{font-size:24px}th,td{padding:9px 10px}main{padding-top:24px}footer nav{margin-left:0}}
 """
 
 
@@ -212,7 +214,7 @@ def _nav(href: String, label: String, current: Bool) -> String:
 comptime BRAND = "Mojourney"
 comptime SUBTITLE = "the Mojo ecosystem census"
 comptime SITE_URL = "https://mojourney.dev"
-comptime FEEDBACK = "https://github.com/morca-dev/census/issues"
+comptime FEEDBACK = "https://github.com/mojourney/census/issues"
 """Where the footer's Feedback link goes."""
 
 
@@ -269,6 +271,17 @@ comptime DESCRIPTION = (
 )
 
 
+def _scope(forge: Bool, other: String) -> String:
+    """The header's switch between every repo and the ones on mojo-forge,
+    each a link: `other` is this page in the scope it isn't in."""
+    var on = String(" aria-current=true")
+    var link = String(" href='", html_escape(other), "'")
+    return String(
+        "<div class=scope role=group aria-label='Which repos'><a", link if forge else on, ">All Mojo</a>",
+        "<a", on if forge else link, " title='Only the repos that publish a package on Mojo Forge'>On Forge</a></div>",
+    )
+
+
 def _page(
     title: String,
     var body: String,
@@ -276,12 +289,18 @@ def _page(
     q: String = "",
     description: String = "",
     alternate: String = "",
+    forge: Bool = False,
+    other: String = "/?forge=1",
 ) raises -> Response:
     """The page around `body`; `section` is `repos`, `weekly` or `how`, the
     nav entry to light up (any other value lights none); `q` fills the search box. An empty `title` is the
     home page, titled with the brand alone; others read "<title> · Mojourney".
     `description` is its meta description (`DESCRIPTION` when empty, most from
-    `console_pages`) and `alternate` the URL of its JSON, if it has one."""
+    `console_pages`) and `alternate` the URL of its JSON, if it has one.
+    `forge` says the page shows only the repos on mojo-forge, which the
+    search box and the links to the home page and Repos keep; `other` is the
+    URL of the page in the other scope (the home page's, for a page that
+    has only one)."""
     var full = String(BRAND, ": ", SUBTITLE) if title == "" else String(title, " · ", BRAND)
     var h = String(
         (
@@ -306,16 +325,18 @@ def _page(
         "</style>",
         posthog_snippet(getenv("POSTHOG_KEY"), "mojourney"),
         "</head><body>",
-        "<header class=top><div class=wrap><a class=brand href='/'>",
+        "<header class=top><div class=wrap><a class=brand href='", "/?forge=1" if forge else "/", "'>",
         MARK,
         BRAND,
         "</a>",
+        _scope(forge, other),
         "<form class=search action='/search' role=search><input type=search name=q value='",
         html_escape(q),
-        "' placeholder='Search repos' aria-label='Search repos'",
-        " autocomplete=off></form>",
+        "' placeholder='", "Search Forge" if forge else "Search repos", "' aria-label='",
+        "Search the repos on mojo-forge" if forge else "Search repos", "' autocomplete=off>",
+        "<input type=hidden name=forge value=1>" if forge else "", "</form>",
         "<nav>",
-        _nav("/repos", "Repos", section == "repos"),
+        _nav("/repos?forge=1" if forge else "/repos", "Repos", section == "repos"),
         _nav("/weekly", "Weekly", section == "weekly"),
         _nav("/how", "How it works", section == "how"),
         "<span class=sep aria-hidden=true></span>",

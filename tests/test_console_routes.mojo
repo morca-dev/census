@@ -24,7 +24,7 @@ from model import Library, Point
 from querymodel import QueryModel
 from search import url_encode
 from swap import Swap
-from weekly_issues import WeeklyIssue
+from weekly_issues import WeeklyIssue, current_links
 from console_weekly import archive_body, issue_body
 from console_overview import home_url, range_start
 
@@ -55,6 +55,8 @@ def _unlisted() -> List[String]:
         "/editor/spotlight",
         "/editor/spotlight/{owner}/{name}",
         "/editor/blogs",
+        "/editor/weekly",
+        "/editor/weekly/{week}",
     ]
 
 
@@ -442,15 +444,15 @@ def test_gone_repo() raises:
     # each commit says so on hover, and the home page's tables mark it.
     var c = _with_history()
     c.libs[0].state = "gone"
-    c.ov.repos = len(c.libs)
-    c.starred = ["acme/tomlkit"]
-    c.starred_stars = [12]
-    c.starred_gain = [4]
-    c.starred_forks = [3]
-    c.starred_used_by = [1]
-    c.active_repos = ["acme/tomlkit", "acme/http"]
-    c.active_commits = [4, 1]
-    c.active_lines = [10, 0]
+    c.all.ov.repos = len(c.libs)
+    c.all.starred = ["acme/tomlkit"]
+    c.all.starred_stars = [12]
+    c.all.starred_gain = [4]
+    c.all.starred_forks = [3]
+    c.all.starred_used_by = [1]
+    c.all.active_repos = ["acme/tomlkit", "acme/http"]
+    c.all.active_commits = [4, 1]
+    c.all.active_lines = [10, 0]
     var r = _router_of(c^)
     var page = _body(_get(r, "/repos/acme/tomlkit"))
     assert_false("https://github.com/acme/tomlkit" in page)
@@ -587,12 +589,12 @@ def test_repo_page_badges() raises:
 def test_most_stars() raises:
     var c = _cache()
     # The fixture's overview counts no repos, which the home page shows as "No repos yet".
-    c.ov.repos = len(c.libs)
-    c.starred = ["acme/tomlkit"]
-    c.starred_stars = [12]
-    c.starred_gain = [4]
-    c.starred_forks = [3]
-    c.starred_used_by = [1]
+    c.all.ov.repos = len(c.libs)
+    c.all.starred = ["acme/tomlkit"]
+    c.all.starred_stars = [12]
+    c.all.starred_gain = [4]
+    c.all.starred_forks = [3]
+    c.all.starred_used_by = [1]
     var r = _router_of(c^)
     var home = _body(_get(r, "/"))
     var rising = home.find("<h2>Rising").or_else(-1)
@@ -628,8 +630,8 @@ def test_incidental_repos() raises:
     c.history.append(Int64(l.commits))
     c.libs.append(l^)
     c.incidental = [False, False, True]
-    c.ov.repos = 2
-    c.ov.incidental = 1
+    c.all.ov.repos = 2
+    c.all.ov.incidental = 1
     var r = _router_of(c^)
     var page = _body(_get(r, "/repos?sort=stars"))
     assert_false("href='/repos/someone/exercises'" in page)
@@ -742,25 +744,31 @@ def test_growth_range() raises:
     assert_equal(home_url(True, "12m"), "/?estimate=1")
     assert_equal(home_url(False, "3m", "#growth"), "/?range=3m#growth")
     assert_equal(home_url(True, "all"), "/?estimate=1&range=all")
+    assert_equal(home_url(False, "12m", "#growth", True), "/?forge=1#growth")
     # Twenty months of growth, 2024-01 to 2025-08.
     var c = _cache()
-    c.ov.repos = len(c.libs)
+    c.all.ov.repos = len(c.libs)
     for k in range(20):
         var y = 2024 + k // 12
         var mo = k % 12 + 1
-        c.ov.months.append(String(y, "-", "0" if mo < 10 else "", mo))
+        c.all.ov.months.append(String(y, "-", "0" if mo < 10 else "", mo))
         var v = Int64(k + 1)
-        c.ov.lines_series.append(v)
-        c.ov.repos_series.append(v)
-        c.ov.commits_series.append(v)
-        c.ov.tool_none.append(v)
-        c.ov.tool_magic.append(v)
-        c.ov.tool_pixi.append(v)
-        c.ov.tool_bazel.append(v)
-        c.ov.tool_python.append(v)
+        c.all.ov.lines_series.append(v)
+        c.all.ov.repos_series.append(v)
+        c.all.ov.commits_series.append(v)
+        c.all.ov.tool_none.append(v)
+        c.all.ov.tool_magic.append(v)
+        c.all.ov.tool_pixi.append(v)
+        c.all.ov.tool_bazel.append(v)
+        c.all.ov.tool_python.append(v)
     var r = _router_of(c^)
     # By default, the last 12 months: 2024-09 and on.
     var home = _body(_get(r, "/"))
+    # What the census is and its coverage are in the title's help, not above
+    # the charts.
+    assert_true("<h1>Mojourney: the Mojo ecosystem census<span class=hq>" in home)
+    assert_true("not affiliated with Modular.<br><br><b>Coverage:</b> git histories read for " in home)
+    assert_false("<p class=lead>" in home or "<p class=cov>" in home)
     # Growth comes first, then the rankings, then the versions.
     var growth = home.find("<h2 id=growth>Growth").or_else(-1)
     var rising = home.find("<h2>Rising").or_else(-1)
@@ -787,17 +795,17 @@ def test_forge_packages() raises:
     """A repo's packages on mojo-forge are linked from its page and in its
     JSON, and the home page counts the channel's per day."""
     var c = _cache()
-    c.ov.repos = len(c.libs)
-    c.ov.months = ["2026-11", "2026-12"]
+    c.all.ov.repos = len(c.libs)
+    c.all.ov.months = ["2026-11", "2026-12"]
     for _ in range(2):
-        c.ov.lines_series.append(1)
-        c.ov.repos_series.append(1)
-        c.ov.commits_series.append(1)
-        c.ov.tool_none.append(1)
-        c.ov.tool_magic.append(1)
-        c.ov.tool_pixi.append(1)
-        c.ov.tool_bazel.append(1)
-        c.ov.tool_python.append(1)
+        c.all.ov.lines_series.append(1)
+        c.all.ov.repos_series.append(1)
+        c.all.ov.commits_series.append(1)
+        c.all.ov.tool_none.append(1)
+        c.all.ov.tool_magic.append(1)
+        c.all.ov.tool_pixi.append(1)
+        c.all.ov.tool_bazel.append(1)
+        c.all.ov.tool_python.append(1)
     # 2026-12-27 and the day after.
     c.forge = summarize_forge([
         _forge_package("acme-http", 20_814), _forge_package("acme-http", 20_815), _forge_package("acme-ws", 20_815),
@@ -819,12 +827,115 @@ def test_forge_packages() raises:
     var home = _body(_get(r, "/"))
     assert_true("Packages on mojo-forge, 12-27 to 12-28" in home)
     assert_true("</i>Packages <b>2</b>" in home)
-    assert_true(home.find("<h3>Packages on mojo-forge").value() < home.find("<h3>Lines of Mojo").value())
+    # The card links to the channel; the others link nowhere.
+    var card = String(
+        "<div class='card to'><h3><a href='https://prefix.dev/channels/mojo-forge' rel=noopener>"
+        "Packages on mojo-forge &#8599;</a>"
+    )
+    assert_equal(home.count("class='card to'"), 1)
+    assert_true(home.find(card).value() < home.find("<h3>Lines of Mojo").value())
     assert_false("first uploaded" in home)
     # Before mojo_forge has run there is neither.
     var before = _cache()
-    before.ov.repos = len(before.libs)
+    before.all.ov.repos = len(before.libs)
     assert_false("mojo-forge" in _body(_get(_router_of(before^), "/")))
+
+
+def test_forge_scope() raises:
+    """`?forge=1` keeps the home page, Repos, Search and their JSON to the
+    repos that publish on mojo-forge, and every link keeps the scope."""
+    var c = _cache()
+    c.all.ov.repos = 2
+    c.all.starred = ["acme/tomlkit", "acme/http"]
+    c.all.starred_stars = [12, 12]
+    c.all.starred_gain = [0, 0]
+    c.all.starred_forks = [3, 3]
+    c.all.starred_used_by = [0, 0]
+    c.on_forge.ov.repos = 1
+    c.on_forge.ov.commits = 77
+    c.on_forge.ov.buckets = ["25.x"]
+    c.on_forge.ov.bucket_repos = [1]
+    c.on_forge.ov.bucket_active = [1]
+    c.on_forge.starred = ["acme/http"]
+    c.on_forge.starred_stars = [12]
+    c.on_forge.starred_gain = [0]
+    c.on_forge.starred_forks = [3]
+    c.on_forge.starred_used_by = [0]
+    c.forged = [False, True]
+    # Incidental, which only matters for the repos that aren't on mojo-forge.
+    c.incidental = [False, True]
+    var ws = _forge_package("sockets", 20_815)
+    ws.summary = "WebSockets <fast>"
+    ws.published_at = 20_815 * 86_400_000_000
+    var stray = _forge_package("stray", 20_815)
+    stray.repo = "nobody/knows"
+    stray.published_at = 20_814 * 86_400_000_000
+    c.forge = summarize_forge([ws^, stray^])
+    c.details["acme/http"] = RepoData()
+    c.details["acme/http"].forge.append(c.forge.latest[0].copy())
+    var r = _router_of(c^)
+
+    var home = _body(_get(r, "/?forge=1&range=all"))
+    assert_true("<title>Mojo Forge · Mojourney</title>" in home)
+    assert_true("<h1>Mojo Forge<" in home and "<b>Commits</b><span>77</span>" in home)
+    assert_false("acme/tomlkit" in home)
+    assert_true("<a href='/repos/acme/http'>acme/http</a></td><td class=soft>WebSockets &lt;fast&gt;</td>" in home)
+    # Newest first; a package of a repo the census doesn't have isn't linked.
+    assert_true(home.find("packages/sockets").value() < home.find("packages/stray").value())
+    assert_true("<td>nobody/knows</td>" in home and "publish 1 of the packages" in home)
+    assert_true("href='/repos?sort=stars&amp;forge=1'>Most stars</a>" in home)
+    assert_true("href='/repos?version=25.x&amp;forge=1'" in home)
+    # The switch goes to the same page over every repo; search keeps the scope.
+    assert_true("<a href='/?range=all'>All Mojo</a><a aria-current=true" in home)
+    assert_true("<input type=hidden name=forge value=1>" in home)
+    var all = _body(_get(r, "/?range=all"))
+    assert_true("acme/tomlkit" in all and "<a aria-current=true>All Mojo</a><a href='/?range=all&amp;forge=1'" in all)
+    assert_false("name=forge" in all or "Latest packages" in all)
+
+    var repos = _body(_get(r, "/repos?forge=1&sort=stars"))
+    assert_true("<strong>1 repo</strong> that publishes on mojo-forge." in repos and "'/repos/acme/http'" in repos)
+    assert_false("acme/tomlkit" in repos or "ncidental" in repos)
+    assert_true(">sockets</a> <span class=mute>1.3.3</span>" in repos)
+    assert_true("href='/repos?sort=files&amp;forge=1'" in repos and "<a href='/repos?sort=stars'>All Mojo</a>" in repos)
+    assert_false(">sockets</a>" in _body(_get(r, "/repos")))
+
+    # By a package's name, which isn't in the repo's; and nothing else's.
+    var found = _body(_get(r, "/search?q=sockets&forge=1"))
+    assert_true("'/repos/acme/http'" in found and "<a href='/search?q=sockets'>All Mojo</a>" in found)
+    var none = _body(_get(r, "/search?q=toml&forge=1"))
+    assert_true("No repos match" in none and "<a href='/search?q=toml'>Search every Mojo repo</a>" in none)
+    assert_true("'/repos/acme/tomlkit'" in _body(_get(r, "/search?q=toml")))
+
+    assert_true('{"scope":"mojo-forge","as_of"' in _body(_get(r, "/api/overview?forge=1")))
+    assert_true('{"scope":"all","as_of"' in _body(_get(r, "/api/overview")))
+    for path in ["/api/repos?forge=1", "/api/search?q=acme&forge=1"]:
+        var j = _body(_get(r, String(path)))
+        assert_true('"repo":"acme/http"' in j and not '"repo":"acme/tomlkit"' in j)
+        assert_true(
+            '"forge_packages":[{"name":"sockets","version":"1.3.3",'
+            '"url":"https://prefix.dev/channels/mojo-forge/packages/sockets"}]' in j, j
+        )
+    # Every repo's row has them, and `limit` keeps the first ones.
+    for path in ["/api/repos", "/api/search?q=acme", "/api/search?q=acme&limit=0", "/api/search?q=acme&limit=x"]:
+        var j = _body(_get(r, String(path)))
+        assert_equal(j.count('"forge_packages":['), 2)
+        assert_equal(j.count('"forge_packages":[]'), 1)
+    assert_equal(_body(_get(r, "/api/search?q=acme&limit=1")).count('"repo":"acme/'), 1)
+    # Nothing on mojo-forge yet.
+    assert_true("No packages yet" in _body(_get(_router(), "/?forge=1")))
+
+
+def test_moved_links() raises:
+    """A stored issue's link to the MAX changelog's old address is served
+    with the new one; other links stay."""
+    assert_equal(
+        current_links(
+            '<a href="https://max.modular.com/nightly-changelog/">changelog</a>'
+            ' <a href="https://mojolang.org/releases/nightly/">changelog</a>'
+        ),
+        '<a href="https://max.modular.com/releases/nightly/">changelog</a>'
+        ' <a href="https://mojolang.org/releases/nightly/">changelog</a>',
+    )
 
 
 def main() raises:

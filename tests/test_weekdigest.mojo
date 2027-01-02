@@ -249,7 +249,7 @@ def test_changelog_diff() raises:
     var first = changelog_diff(MAX, "s", "", OLD)
     assert_equal(len(first), 4)
     assert_equal(first[0].id, "max-cl:1")
-    assert_equal(first[0].url, "https://max.modular.com/nightly-changelog/")
+    assert_equal(first[0].url, "https://max.modular.com/releases/nightly/")
     # A reset changelog (entries moved to a release's page) has no facts.
     assert_equal(len(changelog_diff(MOJO, "s", NEW, "## Language enhancements\n")), 0)
 

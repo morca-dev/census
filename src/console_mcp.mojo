@@ -42,6 +42,7 @@ from morca.civil import now
 from threads import Mutex
 
 from categories import category_keys, is_category
+from forge import packages_json
 from jscan import Range, field, micros_to_iso, raw, skip_ws, text
 from listing import ListQuery, _merge_sort, list_url, select_repos
 from querymodel import QueryModel
@@ -357,6 +358,12 @@ comptime DATA_NOTE = (
 )
 
 
+comptime FORGE_NOTE = (
+    " `forge_packages` are the packages a repo publishes on mojo-forge, each with its latest version; one"
+    ' installs with `pixi add "https://forge.mojolang.org::<name>"`.'
+)
+
+
 def tools_json() -> String:
     """tools/list's `tools`."""
     comptime VERSION_PROP = (
@@ -373,6 +380,10 @@ def tools_json() -> String:
         '"limit":{"type":"integer","minimum":1,"maximum":', LIMIT_MAX, ',"default":', LIMIT_DEFAULT,
         ',"description":"How many repos to return."}',
     )
+    comptime FORGE_PROP = (
+        '"forge":{"type":"boolean","default":false,"description":"Only repos that publish a package on mojo-forge,'
+        ' the community package channel."}'
+    )
     comptime REPO_PROP = '"repo":{"type":"string","description":"The repo as owner/name, e.g. modular/modular."}'
     return String(
         "[",
@@ -382,13 +393,14 @@ def tools_json() -> String:
                 "Find Mojo libraries and projects by keywords (name, GitHub topics, description) and by"
                 " meaning: e.g. parquet, HTTP server, SQLite bindings, audio processing. Text matches come"
                 " first, then repos related by meaning. Each result has its stars, Mojo version, last"
-                " commit and tooling, to judge whether it's maintained.",
-                DATA_NOTE,
+                " commit and tooling, to judge whether it's maintained. For libraries that install as a"
+                " package, set `forge`.",
+                FORGE_NOTE, DATA_NOTE,
             )
         ),
         ',"inputSchema":{"type":"object","properties":{',
         '"query":{"type":"string","description":"Keywords or a description of what you need."},',
-        VERSION_PROP, ",", category_prop, ",", limit_prop, '},"required":["query"]}},',
+        VERSION_PROP, ",", category_prop, ",", FORGE_PROP, ",", limit_prop, '},"required":["query"]}},',
         '{"name":"list_repos","title":"List Mojo repos","description":',
         js(
             String(
@@ -397,8 +409,8 @@ def tools_json() -> String:
                 " only), optionally only one Mojo version, one category or the ones active in the last year."
                 " Incidental Mojo repos (entered only through a pushed commit that changed a .mojo file, with no"
                 " Mojo in their name or description, under ",
-                INCIDENTAL_LINES, " lines of Mojo) are left out unless `incidental` is true.",
-                DATA_NOTE,
+                INCIDENTAL_LINES, " lines of Mojo) are left out unless `incidental` or `forge` is true.",
+                FORGE_NOTE, DATA_NOTE,
             )
         ),
         ',"inputSchema":{"type":"object","properties":{',
@@ -407,14 +419,14 @@ def tools_json() -> String:
         ',"active":{"type":"boolean","description":"Only repos with a commit in the last 12 months."},',
         '"incidental":{"type":"boolean","default":false,"description":"Include the incidental Mojo repos:',
         ' multi-language collections and the like with only a few lines of Mojo. Rising never has them."},',
-        limit_prop, "}}},",
+        FORGE_PROP, ",", limit_prop, "}}},",
         '{"name":"get_repo","title":"One Mojo repo","description":',
         js(
             String(
                 "One repo: description, license, stars, last commit, Mojo version (and where it was read, or"
                 " an estimate by date), tooling and packaging, dependencies, the last 10 releases, its"
                 " migrations between Mojo versions and its 20 most recent commits.",
-                DATA_NOTE,
+                FORGE_NOTE, DATA_NOTE,
             )
         ),
         ',"inputSchema":{"type":"object","properties":{', REPO_PROP, '},"required":["repo"]}},',
@@ -501,9 +513,10 @@ def _repo_url(repo: String) -> String:
     return String(SITE_URL, "/repos/", repo)
 
 
-def repo_brief(c: Cache, i: Int) -> String:
+def repo_brief(c: Cache, i: Int) raises -> String:
     """One repo as the lists give it (no closing brace, so a caller can add
-    fields): name, page, description, stars, Mojo version and how active."""
+    fields): name, page, description, stars, Mojo version, how active, and its
+    packages on mojo-forge."""
     ref l = c.libs[i]
     return String(
         '{"repo":', js(l.repo), ',"url":', js(_repo_url(l.repo)), ',"description":', js(cut(l.description, 300)),
@@ -515,6 +528,7 @@ def repo_brief(c: Cache, i: Int) -> String:
         ',"category":', js(c.categories[i]) if i < len(c.categories) and c.categories[i].byte_length() > 0 else "null",
         ',"archived":', "true" if l.archived else "false",
         ',"incidental":', "true" if i < len(c.incidental) and c.incidental[i] else "false",
+        ',"forge_packages":', c.packages_of(l.repo),
     )
 
 
@@ -534,9 +548,10 @@ def search_repos(c: Cache, b: Span[UInt8, _], args: Range, qv: List[Float32]) ra
     var version = _str_arg(b, args, "version")
     var category = _category_arg(b, args)
     var limit = _int_arg(b, args, "limit", LIMIT_DEFAULT, LIMIT_MAX)
-    var hits = _matches(q, c)
+    var forge = _bool_arg(b, args, "forge")
+    var hits = _matches(q, c, forge)
     var out = String(
-        '{"as_of":', _as_of(c), ',"url":', js(String(SITE_URL, "/search?q=", url_encode(q))),
+        '{"as_of":', _as_of(c), ',"url":', js(String(SITE_URL, "/search?q=", url_encode(q), "&forge=1" if forge else "")),
         ',"query":', js(cut(q, 200)), ',"by_meaning":', "true" if len(qv) > 0 else "false", ',"results":[',
     )
     var n = 0
@@ -547,7 +562,7 @@ def search_repos(c: Cache, b: Span[UInt8, _], args: Range, qv: List[Float32]) ra
             out.write("," if n > 0 else "", repo_brief(c, i), ',"match":"text"}')
             n += 1
     if n < limit:
-        for ref r in meaning_hits(c, qv, hits):
+        for ref r in meaning_hits(c, qv, hits, forge):
             if n >= limit:
                 break
             if _passes(c, r.index, version, category, False):
@@ -581,24 +596,26 @@ def list_repos(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
     var category = _category_arg(b, args)
     var active = _bool_arg(b, args, "active")
     var incidental = _bool_arg(b, args, "incidental")
+    var forge = _bool_arg(b, args, "forge")
     var limit = _int_arg(b, args, "limit", LIMIT_DEFAULT, LIMIT_MAX)
     var idx = List[Int]()
     var url = String(SITE_URL, "/repos")
     match sort:
         case "rising":
-            url = String(SITE_URL, "/")
-            for ref name in c.rising:
+            url = String(SITE_URL, "/?forge=1" if forge else "/")
+            ref board = c.on_forge if forge else c.all
+            for ref name in board.rising:
                 var i = _index_of(c, name)
                 if i >= 0 and _passes(c, i, version, category, active):
                     idx.append(i)
         case "stars" | "commits" | "recent":
             var q = ListQuery(
                 "stars" if sort == "stars" else ("commits30" if sort == "commits" else "lines"), False, version, active,
-                String(), False, category, incidental,
+                String(), False, category, incidental, forge,
             )
             idx = select_repos(
                 q, c.lines, c.files, c.stars, c.buckets, c.active, c.families, c.news, c.commits30, c.forks,
-                c.used_by, c.categories, c.incidental,
+                c.used_by, c.categories, c.incidental, c.forged,
             )
             if sort == "recent":
                 var last = List[Int64]()
@@ -609,9 +626,11 @@ def list_repos(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
                 url = String(SITE_URL, list_url(q))
         case _:
             raise Error("`sort` must be stars, commits, recent or rising.")
+    # On mojo-forge no repo is left out for being incidental.
+    var left_out = 0 if forge or (incidental and sort != "rising") else incidental_count(c)
     var out = String(
         '{"as_of":', _as_of(c), ',"url":', js(url), ',"sort":', js(sort), ',"total":', len(idx),
-        ',"incidental_left_out":', 0 if incidental and sort != "rising" else incidental_count(c), ',"results":[',
+        ',"incidental_left_out":', left_out, ',"results":[',
     )
     var n = min(limit, len(idx))
     for k in range(n):
@@ -687,7 +706,8 @@ def get_repo(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
         ',"mojo_version":', js(l.mojo_version), ',"version_source":', js(l.version_source),
         ',"version_file":', js(l.version_file), ',"version_estimate":', js(l.version_estimate),
         ',"tooling":', js(l.tooling), ',"packaging":', js(l.packaging),
-        ',"depends_on":', _strs(l.depends_on), ',"used_by":', len(l.used_by), ',"releases":[',
+        ',"depends_on":', _strs(l.depends_on), ',"used_by":', len(l.used_by),
+        ',"forge_packages":', packages_json(data.forge), ',"releases":[',
     )
     var nr = min(10, len(data.rels))
     for k in range(nr):
@@ -747,7 +767,7 @@ def similar_repos(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
 
 def version_adoption(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut:
     var family = _str_arg(b, args, "family")
-    ref ov = c.ov
+    ref ov = c.all.ov
     if family.byte_length() > 0:
         if family not in ov.families and not _has_family(c, family):
             var fams = String()
@@ -807,7 +827,7 @@ def version_adoption(c: Cache, b: Span[UInt8, _], args: Range) raises -> ToolOut
 
 
 def overview_tool(c: Cache) -> ToolOut:
-    ref ov = c.ov
+    ref ov = c.all.ov
     var out = String(
         '{"as_of":', _as_of(c), ',"url":', js(String(SITE_URL, "/")), ',"repos":', ov.repos,
         ',"incidental_repos_left_out":', ov.incidental,
@@ -823,19 +843,19 @@ def overview_tool(c: Cache) -> ToolOut:
             ',"active_repos":', ov.bucket_active[k], "}",
         )
     out += '],"rising":['
-    for k in range(len(c.rising)):
+    for k in range(len(c.all.rising)):
         out.write(
-            "," if k > 0 else "", '{"repo":', js(c.rising[k]), ',"stars_30d":', c.rising_gain[k],
-            ',"forks_30d":', c.rising_forks[k], ',"used_by":', c.rising_used_by[k], ',"stars":', c.rising_stars[k], "}",
+            "," if k > 0 else "", '{"repo":', js(c.all.rising[k]), ',"stars_30d":', c.all.rising_gain[k],
+            ',"forks_30d":', c.all.rising_forks[k], ',"used_by":', c.all.rising_used_by[k], ',"stars":', c.all.rising_stars[k], "}",
         )
     out += '],"most_active":['
-    for k in range(len(c.active_repos)):
+    for k in range(len(c.all.active_repos)):
         out.write(
-            "," if k > 0 else "", '{"repo":', js(c.active_repos[k]), ',"commits_30d":', c.active_commits[k], "}"
+            "," if k > 0 else "", '{"repo":', js(c.all.active_repos[k]), ',"commits_30d":', c.all.active_commits[k], "}"
         )
     out += '],"most_depended_on":['
-    for k in range(len(c.depended)):
-        ref d = c.depended[k]
+    for k in range(len(c.all.depended)):
+        ref d = c.all.depended[k]
         out.write("," if k > 0 else "", '{"repo":', js(d.name), ',"used_by":', d.used_by, "}")
     out += "]}"
     return ToolOut(out^, 1)

@@ -1,18 +1,23 @@
-# morca's default project image (morca aws push), plus the CA certificates at
-# the paths OpenSSL (objectstore's TLS too) and flare look in.
-# The image `morca aws push` builds for a project that added morca with
-# `pixi shelf add morca-mojo`: its own `morca` (bin/scheduler.mojo, the two
-# lines calling morca.command), its apps (every other bin/*.mojo, at
-# /opt/morca/bin/<name>, which `morca aws app` runs) and its pipelines (every
-# pipelines/*.mojo, at /opt/morca/pipelines/<name>), with `src/` on the
-# import path if the project has one. A project with a Dockerfile.morca of
-# its own builds that instead.
+# The census's image: morca's runtime image
+# (ghcr.io/morca-dev/morca-runtime:<MORCA_VERSION>, morca's
+# deploy/runtime.Dockerfile) plus the census's own programs. The runtime has
+# `morca` and `morca_maintain`, git, the CA certificates where OpenSSL and
+# flare look for them, llvm-symbolizer, liblake, and the /opt/morca layout and
+# environment; it is distroless, with busybox for `sh`. This adds the console,
+# the pipelines, their settings (morca.toml, upgrade.toml, CHANGELOG.md) and
+# the libraries they link that the runtime hasn't.
 #
-# They are two binaries in /opt/morca/bin, multicall-apps (morca, console)
-# and multicall-pipelines (the rest), each running the program its name
-# says, and each program's path is a link to one (scripts/build.sh): the
-# code they share (morca, iceberg, parquet, flare...) is compiled once and is
-# in the image once. Any change rebuilds all of one.
+# The programs are the console, /opt/morca/bin/console, and one binary for
+# every pipeline, /opt/morca/bin/multicall-pipelines, which runs the pipeline
+# its name says: /opt/morca/pipelines/<name> is a link to it
+# (scripts/build.sh). The code the pipelines share (morca, iceberg,
+# parquet...) is compiled once and is in the image once.
+#
+# MORCA_VERSION is the runtime's tag: the morca-mojo release pixi.toml pins,
+# which CI passes from pixi.lock. The default is for a build by hand: move it
+# with the pin, since the build stops when the two morcas' versions differ. For
+# a pin that isn't a release it is the commit (morca's CI pushes main's), which
+# ci.yml passes as project-image.yml's `morca-version`.
 #
 # MORCA_SOURCE and MORCA_COMMIT say what the pipelines were built from, which
 # each run records and morca ui links. They are the final stage's environment,
@@ -20,15 +25,15 @@
 # the commit in it made every commit a new compile, which the compile cache
 # could never serve (#153).
 #
-# Everything is built with line tables (-g1) and the image has
-# llvm-symbolizer, so a crash's stack dump in a run's driver.log names each
-# frame's function, file and line. The line tables, compressed, make a
-# binary about half as big again (gharchive: 4.2 MB, 6.5 MB with them,
-# 25 MB uncompressed) and leave its speed as it was. Every build has them,
-# pull requests' too: a different -g would be a different compile cache key.
+# Everything is built with line tables (-g1), so a crash's stack dump in a
+# run's driver.log names each frame's function, file and line. The line
+# tables, compressed, make a binary about half as big again (gharchive: 4.2
+# MB, 6.5 MB with them, 25 MB uncompressed) and leave its speed as it was.
+# Every build has them, pull requests' too: a different -g would be a
+# different compile cache key.
 #
 # Mojo's compile cache (#153) is at MODULAR_CACHE_DIR, a BuildKit cache mount
-# (`mojo-cache`) that CI carries from run to run (ci.yml). Paths are kept
+# (`mojo-cache`) that CI carries from run to run (`compile-cache` in ci.yml). Paths are kept
 # relative to the project in what is compiled (-strip-file-prefix), so a
 # build elsewhere can share it.
 #
@@ -42,14 +47,18 @@
 # The stages are ordered for the layer cache (local builds; CI keeps none, #117): `env`
 # is the pixi environment and depends only on pixi.toml and pixi.lock, and
 # `build` (the project's source) starts from it, so a commit that changes only
-# source reuses `pixi install`; `git` takes nothing from either.
+# source reuses `pixi install`.
 # The build arguments are declared in the stages that use them, after `env`:
 # a RUN sees every ARG declared before it, so a new MORCA_COMMIT on each commit
 # would otherwise rerun `pixi install` too.
 # The bookworm variant: the stages built from `env` then link against the same
-# glibc as the debian:bookworm-slim stages they run in, and apt reaches Debian's
-# mirrors rather than archive.ubuntu.com, whose DNS failed for CI on
+# glibc as the runtime image, which is Debian 12's too, and apt reaches
+# Debian's mirrors rather than archive.ubuntu.com, whose DNS failed for CI on
 # 2026-11-11 (the default tag is Ubuntu noble).
+ARG MORCA_VERSION=0.57.1
+ARG MORCA_RUNTIME=ghcr.io/morca-dev/morca-runtime
+FROM ${MORCA_RUNTIME}:${MORCA_VERSION} AS runtime
+
 FROM ghcr.io/prefix-dev/pixi:0.78.0-bookworm AS env
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -57,9 +66,15 @@ WORKDIR /src/project
 COPY pixi.toml pixi.lock ./
 RUN pixi install --locked
 
-# MOJO_BUILD_JOBS: 1 builds the two multi-call binaries one after the other;
-# otherwise scripts/build.sh builds them at once (see there).
+# The runtime's morca must be the one the pipelines are built with: `morca
+# register` refuses the others.
+# MOJO_BUILD_JOBS: 1 builds the two binaries one after the other; otherwise
+# scripts/build.sh builds them at once (see there).
 FROM env AS build
+COPY --from=runtime /opt/morca /opt/morca-runtime
+RUN ours=$(.pixi/envs/default/bin/morca version) \
+    && theirs=$(LD_LIBRARY_PATH=/opt/morca-runtime/lib /opt/morca-runtime/bin/morca version) \
+    && { [ "$ours" = "$theirs" ] || { echo "the runtime image is $theirs and pixi.lock pins $ours: set MORCA_VERSION" >&2; exit 1; }; }
 ARG MOJO_TARGET_CPU=neoverse-n1
 ARG MOJO_BUILD_JOBS=""
 ENV MODULAR_CACHE_DIR=/mojo-cache
@@ -67,121 +82,43 @@ COPY . .
 RUN --mount=type=cache,id=mojo-cache,target=/mojo-cache mkdir -p /out/bin /out/pipelines \
     && pixi run sh -c 'sh scripts/build.sh /out/bin /out/pipelines -g1 -strip-file-prefix=/src/project/ --target-cpu "$MOJO_TARGET_CPU" || exit 1; \
         echo "mojo build: peak memory $(awk "{print int(\$1 / 1048576)}" /sys/fs/cgroup/memory.peak 2> /dev/null) MB"; \
-        if ls /out/pipelines/* > /dev/null 2>&1; then /out/bin/morca locate /out/pipelines/* --root .; fi'
-# The line tables compressed, which llvm-symbolizer reads as they are: the
-# binaries, not their links, which objcopy would replace with copies.
-RUN for b in /out/bin/multicall-*; do objcopy --compress-debug-sections=zlib "$b" || exit 1; done
-# Only the pixi environment's libraries the binaries link or dlopen: libpq
-# (postgres), flare's shims (morca ui, apps), liblake (morca.tables: the
-# lake's iceberg and parquet), and any tin's own shim
-# (lib*mojo*.so; morca's tins have none now), and libbrotlienc, which
-# brotli-mojo dlopens; and
-# llvm-symbolizer, which Mojo's runtime runs to name a crash's frames, with
-# what it links. Stripped of their symbol tables (libstdc++: 23.6 MB, 2.7
-# stripped). libpq once, with its two names as links. OpenSSL is conda's:
-# libpq needs 3.2, and objectstore's TLS (evloop) loads it too.
-RUN env=/src/project/.pixi/envs/default && mkdir -p /out/lib /out/libexec \
-    && cp -L $env/bin/llvm-symbolizer /out/libexec/ \
-    && loaded=$(ls $env/lib/libflare_*.so $env/lib/liblake.so 2>/dev/null) \
-    && loaded="$loaded $(ls $env/lib/libbrotlienc.so.1 $env/lib/lib*mojo*.so 2>/dev/null || true)" \
-    && ldd /out/bin/* /out/pipelines/* /out/libexec/* $loaded $env/lib/libpq.so.5 2> /dev/null \
-        | awk -v e="$env" '$3 ~ "^"e {print $3}' | grep -v '/libpq\.' \
+        morca locate /out/pipelines/* --root .'
+# The runtime's own morca and morca_maintain stay: build.sh's are links to
+# the environment's. The line tables compressed, which llvm-symbolizer reads
+# as they are: the binaries, not their links, which objcopy would replace
+# with copies.
+RUN rm /out/bin/morca /out/bin/morca_maintain \
+    && for b in /out/bin/*; do objcopy --compress-debug-sections=zlib "$b" || exit 1; done
+# The pixi environment's libraries the binaries link or dlopen (libpq,
+# flare's shims, any tin's own shim lib*mojo*.so, and libbrotlienc, which
+# brotli-mojo dlopens), stripped of their symbol tables, less those the
+# runtime has already, byte for byte. liblake, which morca.tables loads, is
+# the runtime's.
+RUN env=/src/project/.pixi/envs/default && mkdir -p /out/lib \
+    && loaded=$(ls $env/lib/libpq.so.5 $env/lib/libflare_*.so $env/lib/libbrotlienc.so.1 $env/lib/lib*mojo*.so 2> /dev/null || true) \
+    && ldd /out/bin/* $loaded 2> /dev/null | awk -v e="$env" '$3 ~ "^"e {print $3}' \
         | sort -u | xargs -r cp -L -t /out/lib \
     && cp -L -t /out/lib $loaded \
-    && pq=$(basename $(readlink -f $env/lib/libpq.so.5)) && cp -L $env/lib/$pq /out/lib/ \
-    && ln -s $pq /out/lib/libpq.so.5 && ln -s libpq.so.5 /out/lib/libpq.so \
-    && for f in /out/lib/*; do [ -L "$f" ] || strip --strip-unneeded "$f" || exit 1; done
+    && for f in /out/lib/*; do strip --strip-unneeded "$f" || exit 1; \
+        if cmp -s "$f" "/opt/morca-runtime/lib/${f##*/}"; then rm "$f"; else echo "not in the runtime: ${f##*/}"; fi; done
 
-# git, for mojo_history and mojo_versions: only the `git` binary (every
-# builtin) and git-remote-https, without Perl, Tcl/Tk, gettext, Python or
-# expat (Debian's git package and what it pulls in: 90 MB; this, 5 MB).
-# git-remote-https has a libcurl of its own, built here and linked
-# statically, with only http and https in it (#332): no libcurl.so for git in
-# the image. It links OpenSSL dynamically, against Debian's 3.0 headers, and
-# runs on the pixi environment's newer 3.x in /opt/morca/lib, which libpq and
-# flare need anyway: one OpenSSL in the image, updated with the lock. It
-# reads the CA certificates of the image's ca-certificates,
-# /etc/ssl/certs/ca-certificates.crt. Nothing here comes from the pixi
-# environment, so git is built again only when this stage changes.
-FROM debian:bookworm-slim AS git
-# The tarballs are pinned by their sha256 (git: kernel.org's sha256sums.asc;
-# curl: curl.se/info, its signature checked) and fetched with retries from
-# mirrors in turn: edge timeouts failed image builds (morca #468, census #186). Bump
-# GIT_SHA256 with GIT_VERSION and CURL_SHA256 with CURL_VERSION; curl's
-# security fixes reach git only through CURL_VERSION.
-ARG GIT_VERSION=2.51.2
-ARG GIT_SHA256=233d7143a2d58e60755eee9b76f559ec73ea2b3c297f5b503162ace95966b4e3
-ARG CURL_VERSION=8.24.0
-ARG CURL_SHA256=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gcc make libc6-dev \
-      libssl-dev zlib1g-dev xz-utils \
-    && rm -rf /var/lib/apt/lists/*
-RUN fetch() { f=$1 sum=$2; shift 2; \
-        for u in "$@"; do \
-            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "/tmp/$f" "$u/$f" \
-                && echo "$sum  /tmp/$f" | sha256sum -c - && tar xJf "/tmp/$f" -C /usr/src && rm "/tmp/$f" && return; \
-            rm -f "/tmp/$f"; \
-        done; return 1; } \
-    && fetch curl-$CURL_VERSION.tar.xz $CURL_SHA256 https://curl.se/download \
-        https://github.com/curl/curl/releases/download/curl-$(echo $CURL_VERSION | tr . _) \
-    && fetch git-$GIT_VERSION.tar.xz $GIT_SHA256 https://mirrors.edge.kernel.org/pub/software/scm/git \
-        https://cdn.kernel.org/pub/software/scm/git https://www.kernel.org/pub/software/scm/git
-RUN cd /usr/src/curl-$CURL_VERSION \
-    && ./configure --prefix=/deps --disable-shared --enable-static --with-openssl --with-zlib \
-        --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt --without-ca-path \
-        --without-libpsl --without-libidn2 --without-nghttp2 --without-brotli --without-zstd --without-libssh2 \
-        --without-librtmp --without-gssapi --disable-ldap --disable-ldaps --disable-ftp --disable-file --disable-rtsp \
-        --disable-dict --disable-telnet --disable-tftp --disable-pop3 --disable-imap --disable-smb --disable-smtp \
-        --disable-gopher --disable-mqtt --disable-ipfs --disable-websockets --disable-docs --disable-manual \
-        CFLAGS='-O2 -ffunction-sections -fdata-sections' > /tmp/configure.log \
-        || { tail -30 /tmp/configure.log; exit 1; }; \
-    make -s -j"$(nproc)" -C lib install && make -s -C include install
-RUN cd /usr/src/git-$GIT_VERSION \
-    && make -j"$(nproc)" prefix=/opt/morca gitexecdir=/opt/morca/libexec/git \
-        template_dir=/opt/morca/libexec/git/templates \
-        NO_PERL=1 NO_TCLTK=1 NO_GETTEXT=1 NO_PYTHON=1 NO_EXPAT=1 NO_OPENSSL=1 NO_INSTALL_HARDLINKS=1 \
-        CURL_CFLAGS='-I/deps/include -DCURL_STATICLIB' \
-        CURL_LDFLAGS='-Wl,--gc-sections -L/deps/lib -lcurl -lssl -lcrypto' \
-        git git-remote-http \
-    && mkdir -p /opt/morca/bin /opt/morca/libexec/git/templates \
-    && install -s git /opt/morca/libexec/git/git \
-    && install -s git-remote-http /opt/morca/libexec/git/git-remote-https \
-    && ln -s ../libexec/git/git /opt/morca/bin/git
-
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends tzdata ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+FROM runtime
 COPY --from=build /out/lib /opt/morca/lib
 COPY --from=build /out/bin /opt/morca/bin
 COPY --from=build /out/pipelines /opt/morca/pipelines
-COPY --from=build /out/libexec /opt/morca/libexec
-COPY --from=git /opt/morca /opt/morca
-# OpenSSL (objectstore, flare) looks for CA certificates under the build
-# environment's prefix, compiled in when conda relocated it, so keep that
-# directory at the same path.
-COPY --from=build /src/project/.pixi/envs/default/ssl /src/project/.pixi/envs/default/ssl
-# gharchive's fetch hands flare $CONDA_PREFIX/ssl/cacert.pem, and
-# CONDA_PREFIX is /opt/morca here.
-COPY --from=build /src/project/.pixi/envs/default/ssl /opt/morca/ssl
 # The census's settings, and what `morca register` (no arguments) reads: every
 # pipeline in morca.toml, from MORCA_PIPELINES_DIR, with the commit and source
-# these were built from. morca.dev.toml is the dev stack's (no fills, no
-# worker pool), which it reads with MORCA_CONFIG=/opt/morca/morca.dev.toml;
-# morca.lab.toml the lab stack's (ballast only).
-COPY --from=build /src/project/morca.toml /src/project/morca.dev.toml /src/project/morca.lab.toml /opt/morca/
-# The console's Changelog tab (/how/changelog) reads it; deploy.sh reads
+# these were built from. What another stack runs differently is in its
+# overlay, which deploy.sh sends to its server (ops-secrets). The console's
+# Changelog tab (/how/changelog) reads CHANGELOG.md; deploy.sh reads
 # upgrade.toml, the steps a deploy of each release needs (MORCA_UPGRADE).
-COPY --from=build /src/project/CHANGELOG.md /src/project/upgrade.toml /opt/morca/
-# deploy.sh's tools check (morca #489): morca's deploy/runtime.Dockerfile value; bump it with that file's on each morca pin move.
-LABEL dev.morca.hetzner-min="0.34.0"
+COPY morca.toml CHANGELOG.md upgrade.toml /opt/morca/
+ENV MORCA_CONFIG=/opt/morca/morca.toml MORCA_PIPELINES_DIR=/opt/morca/pipelines \
+    CENSUS_CHANGELOG=/opt/morca/CHANGELOG.md MORCA_UPGRADE=/opt/morca/upgrade.toml
+# Last, so that a new commit reruns only this. CENSUS_VERSION is the release
+# this image is (`1.2.0`), empty for one built from a branch; the console's
+# footer shows it, else the commit.
 ARG MORCA_SOURCE=""
 ARG MORCA_COMMIT=""
-# The release this image is (`1.2.0`), empty for one built from a branch; the
-# console's footer shows it, else the commit.
 ARG CENSUS_VERSION=""
-ENV MORCA_CONFIG=/opt/morca/morca.toml MORCA_PIPELINES_DIR=/opt/morca/pipelines \
-    CENSUS_CHANGELOG=/opt/morca/CHANGELOG.md MORCA_UPGRADE=/opt/morca/upgrade.toml \
-    MORCA_SOURCE=${MORCA_SOURCE} MORCA_COMMIT=${MORCA_COMMIT} CENSUS_VERSION=${CENSUS_VERSION}
-ENV CONDA_PREFIX=/opt/morca LD_LIBRARY_PATH=/opt/morca/lib PATH=/opt/morca/bin:/opt/morca/pipelines:/usr/bin:/bin \
-    LLVM_SYMBOLIZER_PATH=/opt/morca/libexec/llvm-symbolizer GIT_EXEC_PATH=/opt/morca/libexec/git
-ENTRYPOINT ["/opt/morca/bin/morca"]
+ENV MORCA_SOURCE=${MORCA_SOURCE} MORCA_COMMIT=${MORCA_COMMIT} CENSUS_VERSION=${CENSUS_VERSION}

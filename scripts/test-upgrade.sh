@@ -4,7 +4,8 @@
 # a step morca would refuse on a deploy fails CI instead (#192: 1.9.0's
 # search-discovery step lacked --allow-append and was refused on beta).
 #
-# For morca.toml and morca.dev.toml each, in a fresh state:
+# For morca.toml alone and with an overlay like beta's
+# (tests/morca.overlay.toml), each in a fresh state:
 # 1. registers every pipeline, as test-register.sh does;
 # 2. records a succeeded run of each step's pipeline over a few keys inside
 #    the step's range (its ends, or a keyed pipeline's keys), as morca's own
@@ -31,10 +32,10 @@ cd "$(dirname "$0")/.."
 
 if [ "${1:-}" != --inside ]; then
     status=0
-    for config in morca.toml morca.dev.toml; do
-        echo "== $config"
+    for overlay in "" "$PWD/tests/morca.overlay.toml"; do
+        echo "== morca.toml${overlay:+ with $overlay}"
         work=$(mktemp -d "${TMPDIR:-/tmp}/census-upgrade.XXXXXX")
-        MORCA_CONFIG=$PWD/$config MORCA_PIPELINES_DIR=$PWD/build \
+        MORCA_CONFIG=$PWD/morca.toml MORCA_CONFIG_OVERLAY=$overlay MORCA_PIPELINES_DIR=$PWD/build \
             MORCA_HANDOVER_WAIT_SECONDS=3600 \
             MORCA_WAREHOUSE=$work/warehouse MORCA_LOGS=$work/logs \
             CENSUS_WORK=$work \

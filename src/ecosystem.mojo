@@ -81,7 +81,7 @@ struct StarCount(Copyable, Movable):
 
 
 def week_gains(
-    counts: List[StarCount], created: Dict[String, Int], first_day: Int
+    counts: List[StarCount], created: Dict[String, Int], first_day: Int, so_far: Bool = False
 ) raises -> Optional[Dict[String, Int64]]:
     """The stars each library gained in the seven days from `first_day`: its
     newest count up to the day after the week, less its newest one up to
@@ -90,7 +90,8 @@ def week_gains(
     One `created` (its day) in the week started with none; one the census
     only found in the week counts from its first count. None when the counts
     don't reach from one end of the week to the other (mojo_stats behind, or
-    a week before 2026-11-08): a part of a week would read as a quiet one."""
+    a week before 2026-11-08): a part of a week would read as a quiet one.
+    With `so_far`, for a week under way, any day after the first will do."""
     var base = Dict[String, StarCount]()
     var first = Dict[String, StarCount]()
     var last = Dict[String, StarCount]()
@@ -107,7 +108,7 @@ def week_gains(
             first[c.repo] = c.copy()
         if c.repo not in last or last[c.repo].day < c.day:
             last[c.repo] = c.copy()
-    if len(base) == 0 or newest < first_day + 6:
+    if len(base) == 0 or newest < first_day + (1 if so_far else 6):
         return None
     var out = Dict[String, Int64]()
     for e in last.items():
@@ -122,7 +123,7 @@ def week_gains(
 
 
 def stars_gained(
-    libs: List[Library], name_of: Dict[String, String], first_day: Int
+    libs: List[Library], name_of: Dict[String, String], first_day: Int, so_far: Bool = False
 ) raises -> Optional[Dict[String, Int64]]:
     """`week_gains` from mojo.repo_stats, by current name; `name_of` gives a
     library's by any lowercased name it had. A day without an answer from
@@ -145,7 +146,7 @@ def stars_gained(
             var key = str_at(b.column(c_repo), r).lower()
             if key in name_of:
                 counts.append(StarCount(name_of[key], day, i64_at(b.column(c_stars), r)))
-    return week_gains(counts, created, first_day)
+    return week_gains(counts, created, first_day, so_far)
 
 
 def _committed(name_of: Dict[String, String], lo: Int64, hi: Int64) raises -> Dict[String, Bool]:
@@ -232,9 +233,9 @@ def _order(values: List[Int64], names: List[String]) -> List[Int]:
     return idx^
 
 
-def week_facts(start: Int64) raises -> List[EcoFact]:
+def week_facts(start: Int64, so_far: Bool = False) raises -> List[EcoFact]:
     """The ecosystem facts of the week whose Monday 00:00 UTC is `start`
-    (seconds since the epoch)."""
+    (seconds since the epoch); `so_far` for a week that hasn't ended."""
     var first_day = Int(start // 86400)
     var lo = start * 1_000_000
     var hi = (start + 7 * 86400) * 1_000_000
@@ -278,7 +279,7 @@ def week_facts(start: Int64) raises -> List[EcoFact]:
     for e in _committed(name_of, lo, hi).items():
         if e.key not in skip:
             active += 1
-    var gained = stars_gained(libs, name_of, first_day)
+    var gained = stars_gained(libs, name_of, first_day, so_far)
     var stars_sum = Int64(0)
     var rise_names = List[String]()
     var rise_gain = List[Int64]()
@@ -390,7 +391,7 @@ def _described(f: EcoFact) -> String:
     return String(": ", f.text) if f.text.byte_length() > 0 else String()
 
 
-def _forge_markdown(facts: List[EcoFact]) -> String:
+def forge_section(facts: List[EcoFact]) -> String:
     """The Forge section: how many packages mojo-forge has, the week's new
     ones, a line each, and the updated ones on one line; "" without a
     `forge` total."""
@@ -424,9 +425,14 @@ def _forge_markdown(facts: List[EcoFact]) -> String:
 
 
 def ecosystem_markdown(facts: List[EcoFact]) -> String:
-    """The section as Markdown: a sentence of totals, then new libraries,
-    rising ones, releases and mojo-forge's packages, each only when it has
-    something. Without a `stars` total the sentence says nothing of stars."""
+    """The section as Markdown, with mojo-forge's packages last."""
+    return String(census_section(facts), forge_section(facts))
+
+
+def census_section(facts: List[EcoFact]) -> String:
+    """A sentence of totals, then new libraries, rising ones and releases,
+    each only when it has something. Without a `stars` total the sentence
+    says nothing of stars."""
     var new = _total(facts, "new").or_else(0)
     var stars = _total(facts, "stars")
     var out = String(
@@ -467,5 +473,4 @@ def ecosystem_markdown(facts: List[EcoFact]) -> String:
                 line += " (pre-release)"
             out += line + "\n"
         out += "\n"
-    out += _forge_markdown(facts)
     return out^

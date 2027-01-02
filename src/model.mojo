@@ -907,8 +907,8 @@ struct Sources(Copyable, Movable):
     var as_of_ms: Int64
     """The newest snapshot time of those tables."""
     var days: Int
-    """GH Archive days loaded, by gharchive.events' or gharchive.repo_hour's
-    snapshots (`read_days`)."""
+    """GH Archive days loaded, by gharchive.repo_hour's files
+    (`read_days`)."""
     var first_day: String
     var last_day: String
     var archive_days: Int
@@ -916,7 +916,7 @@ struct Sources(Copyable, Movable):
     `count_days`: what the home page's coverage counts against
     `archive_days_due`."""
     var event_days: Int
-    """Of `days`, the ones gharchive.events' snapshots name: the days whose
+    """Of `days`, the ones gharchive.events has files for: the days whose
     raw events are kept (loaded with `GHARCHIVE_EVENTS` on)."""
     var stored: List[Stored]
     """What each table of the lake holds (`read_stored`), in `lake_tables`'
@@ -951,7 +951,7 @@ def read_sources() raises -> Sources:
     var names: List[String] = [
         "repos", "commits", "repo_stats", "activity", "migrations", "releases", "tags",
         "repo_embeddings", "issues", "contributors", "dep_forks", "measures", "dep_names",
-        "forge_packages",
+        "forge_packages", "repo_versions", "repo_deps",
     ]
     for name in names:
         var t = try_load("mojo", name)
@@ -962,17 +962,18 @@ def read_sources() raises -> Sources:
         out.as_of_ms = max(out.as_of_ms, t.value().metadata.current_snapshot().timestamp_ms)
     # This Week in Mojo's issues: a new one rebuilds, but isn't the census's
     # data, so it leaves `as_of_ms` alone.
-    var issues = try_load("digest", "issues")
-    if issues and issues.value().metadata.has_current_snapshot:
-        out.ids.append(issues.value().metadata.current_snapshot_id)
-    else:
-        out.ids.append(-1)
+    for name in ["issues", "editions"]:
+        var t = try_load("digest", name)
+        if t and t.value().metadata.has_current_snapshot:
+            out.ids.append(t.value().metadata.current_snapshot_id)
+        else:
+            out.ids.append(-1)
     return out^
 
 
 def read_days(mut src: Sources, until: String = String()) raises:
-    """Count the GH Archive days loaded into `src`: the days the snapshots
-    of gharchive.events and gharchive.repo_hour name (`count_days`), and
+    """Count the GH Archive days loaded into `src`: the days
+    gharchive.repo_hour has files for (`count_days`), and
     when the newest of them reached the site (`archive_published`); and
     read what every table holds (`read_stored`), those two loaded once."""
     var events = try_load("gharchive", "events")
@@ -990,40 +991,48 @@ def count_days(
     repo_hour: Optional[Table],
     until: String = String(),
 ) raises:
-    """The days the snapshots' `orca.partitions` name, of either table.
-    gharchive commits both for every day it loads, so with the events on
-    they name the same days, and gharchive.repo_hour alone keeps counting
-    the days loaded with `GHARCHIVE_EVENTS=off`; the events still count the
-    days loaded before that, should their repo_hour snapshots be gone.
+    """The days gharchive.repo_hour has files for: every load writes it, with
+    the raw events kept or not, and an hour without a row a marker. Files,
+    not snapshots: those expire while the data stays. gharchive.events' own
+    days count only when repo_hour has them too, as a loaded day's file can
+    have a few events of another; without repo_hour they all count.
     `src.archive_days` counts the ones up to `until` (a `YYYY-MM-DD`)."""
-    var seen = Dict[String, Bool]()
-    if events:
-        _snapshot_days(events.value(), seen, src)
-    src.event_days = len(seen)
+    var seen = Dict[Int, Bool]()
     if repo_hour:
-        _snapshot_days(repo_hour.value(), seen, src)
+        seen = _file_days(repo_hour.value())
+    var kept = Dict[Int, Bool]()
+    if events:
+        kept = _file_days(events.value())
+    if len(seen) == 0:
+        seen = kept.copy()
+    src.event_days = 0
+    for d in kept.keys():
+        if d in seen:
+            src.event_days += 1
     src.days = len(seen)
     # The coverage: the days from ARCHIVE_START to `until` (no end if empty).
-    var start = day_text(Int64(ARCHIVE_START))
     src.archive_days = 0
-    for k in seen.keys():
-        if k >= start and (until.byte_length() == 0 or k <= until):
+    for d in seen.keys():
+        var k = day_text(Int64(d))
+        if src.first_day.byte_length() == 0 or k < src.first_day:
+            src.first_day = k
+        if k > src.last_day:
+            src.last_day = k
+        if d >= ARCHIVE_START and (until.byte_length() == 0 or k <= until):
             src.archive_days += 1
 
 
-def _snapshot_days(t: Table, mut seen: Dict[String, Bool], mut src: Sources) raises:
-    """Adds the days `t`'s snapshots name to `seen`, and widens `src`'s
-    first and last day to them."""
-    for ref s in t.metadata.snapshots:
-        for key in s.summary.get("orca.partitions", String("")).split(","):
-            var k = String(key.strip())
-            # A day looks like 2026-10-13; other keys aren't counted.
-            if k.byte_length() == 10 and k[byte=4] == "-" and k not in seen:
-                seen[k] = True
-                if src.first_day.byte_length() == 0 or k < src.first_day:
-                    src.first_day = k
-                if k > src.last_day:
-                    src.last_day = k
+def _file_days(t: Table) raises -> Dict[Int, Bool]:
+    """The days (since the epoch) `t`, partitioned by day, has data files
+    for, from its manifests; no data file is read."""
+    var out = Dict[Int, Bool]()
+    if not t.metadata.has_current_snapshot:
+        return out^
+    for task in t.scan().plan_files():
+        ref f = task.data_file
+        if len(f.partition) > 0 and f.partition[0].valid:
+            out[Int(f.partition[0].i)] = True
+    return out^
 
 
 def lake_tables() -> List[String]:

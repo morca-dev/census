@@ -72,20 +72,20 @@ def _check(c: Cache, t: Int64) raises -> CheckRun:
             )
         )
     var tops = Tops()
-    tops.active = c.active_repos.copy()
-    tops.active_commits = c.active_commits.copy()
-    tops.active_lines = c.active_lines.copy()
-    tops.rising = c.rising.copy()
-    tops.rising_gain = c.rising_gain.copy()
-    tops.rising_forks = c.rising_forks.copy()
-    tops.rising_used_by = c.rising_used_by.copy()
-    tops.rising_score = c.rising_score.copy()
-    tops.rising_stars = c.rising_stars.copy()
-    tops.starred = c.starred.copy()
-    tops.overview_repos = c.ov.repos
-    tops.overview_incidental = c.ov.incidental
+    tops.active = c.all.active_repos.copy()
+    tops.active_commits = c.all.active_commits.copy()
+    tops.active_lines = c.all.active_lines.copy()
+    tops.rising = c.all.rising.copy()
+    tops.rising_gain = c.all.rising_gain.copy()
+    tops.rising_forks = c.all.rising_forks.copy()
+    tops.rising_used_by = c.all.rising_used_by.copy()
+    tops.rising_score = c.all.rising_score.copy()
+    tops.rising_stars = c.all.rising_stars.copy()
+    tops.starred = c.all.starred.copy()
+    tops.overview_repos = c.all.ov.repos
+    tops.overview_incidental = c.all.ov.incidental
     # An owner/* row is checked by its repos.
-    for ref d in c.depended:
+    for ref d in c.all.depended:
         for m in d.members:
             tops.depended.append(c.libs[m].repo)
             tops.depended_used_by.append(Int64(len(c.libs[m].used_by)))

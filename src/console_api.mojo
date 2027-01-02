@@ -6,7 +6,7 @@ from flare.http import Request, Response, internal_error, not_found, ok_json, re
 
 from days import day_text
 from deps import other_owners
-from forge import forge_url
+from forge import packages_json
 from incidental import is_incidental
 from jscan import micros_to_iso
 from committype import typed_commits
@@ -45,9 +45,13 @@ def _q(s: String) -> String:
 
 
 def overview_json(req: Request, c: Cache) raises -> Response:
-    ref ov = c.ov
+    """The home page's numbers; with `?forge=1`, over the repos that publish
+    on mojo-forge."""
+    var forge = req.query_param("forge") == "1"
+    ref v = c.on_forge if forge else c.all
+    ref ov = v.ov
     var out = String(
-        '{"as_of":', _q(micros_to_iso(c.sources.as_of_ms * 1000)),
+        '{"scope":', _q("mojo-forge" if forge else "all"), ',"as_of":', _q(micros_to_iso(c.sources.as_of_ms * 1000)),
         ',"days_loaded":', c.sources.days, ',"first_day":', _q(c.sources.first_day),
         ',"last_day":', _q(c.sources.last_day), ',"repos":', ov.repos,
         ',"incidental_repos_left_out":', ov.incidental,
@@ -122,30 +126,30 @@ def overview_json(req: Request, c: Cache) raises -> Response:
             )
         out += "}"
     out += '],"rising":['
-    for i in range(len(c.rising)):
+    for i in range(len(v.rising)):
         if i > 0:
             out += ","
         out.write(
-            '{"repo":', _q(c.rising[i]), ',"stars_30d":', c.rising_gain[i],
-            ',"forks_30d":', c.rising_forks[i], ',"used_by":', c.rising_used_by[i],
-            ',"score":', c.rising_score[i], ',"stars":', c.rising_stars[i], "}",
+            '{"repo":', _q(v.rising[i]), ',"stars_30d":', v.rising_gain[i],
+            ',"forks_30d":', v.rising_forks[i], ',"used_by":', v.rising_used_by[i],
+            ',"score":', v.rising_score[i], ',"stars":', v.rising_stars[i], "}",
         )
     out += '],"most_starred":['
-    for i in range(len(c.starred)):
+    for i in range(len(v.starred)):
         if i > 0:
             out += ","
         out.write(
-            '{"repo":', _q(c.starred[i]), ',"stars":', c.starred_stars[i], ',"stars_30d":', c.starred_gain[i],
-            ',"forks":', c.starred_forks[i], ',"used_by":', c.starred_used_by[i], "}",
+            '{"repo":', _q(v.starred[i]), ',"stars":', v.starred_stars[i], ',"stars_30d":', v.starred_gain[i],
+            ',"forks":', v.starred_forks[i], ',"used_by":', v.starred_used_by[i], "}",
         )
     out.write(
         '],"rising_weights":{"forks":', RISING_FORK_WEIGHT, ',"used_by":', RISING_USED_BY_WEIGHT,
         '},"most_depended_on":[',
     )
-    for k in range(len(c.depended)):
+    for k in range(len(v.depended)):
         if k > 0:
             out += ","
-        ref d = c.depended[k]
+        ref d = v.depended[k]
         out.write(
             '{"repo":', _q(d.name), ',"used_by":', d.used_by, ',"stars":', d.stars,
             ',"forks":', d.forks, ',"internal":', d.internal,
@@ -158,38 +162,49 @@ def overview_json(req: Request, c: Cache) raises -> Response:
             out.write(',"owner":', _q(d.owner), ',"repos":', _strs_json(rs))
         out += "}"
     out += '],"most_active":['
-    for i in range(len(c.active_repos)):
+    for i in range(len(v.active_repos)):
         if i > 0:
             out += ","
         out.write(
-            '{"repo":', _q(c.active_repos[i]), ',"commits_30d":', c.active_commits[i],
-            ',"mojo_lines_30d":', c.active_lines[i], "}",
+            '{"repo":', _q(v.active_repos[i]), ',"commits_30d":', v.active_commits[i],
+            ',"mojo_lines_30d":', v.active_lines[i], "}",
         )
     out += "]}"
     return ok_json(out)
 
 
+def _limit(req: Request) -> Int:
+    """`?limit=`, or no limit when it isn't a positive number."""
+    try:
+        var n = Int(req.query_param("limit"))
+        return n if n > 0 else Int.max
+    except:
+        return Int.max
+
+
 def search_json(req: Request, c: Cache, qv: List[Float32] = List[Float32]()) raises -> Response:
     """The text matches, then the repos related by meaning; each with
-    `match` (`text` or `meaning`) and, for meaning, `score` (the cosine)."""
+    `match` (`text` or `meaning`) and, for meaning, `score` (the cosine).
+    With `?forge=1`, only the repos that publish on mojo-forge; with
+    `?limit=N`, the first N."""
     try:
         var q = String(url_decode(req.query_param("q")).strip())
+        var forge = req.query_param("forge") == "1"
+        var limit = _limit(req)
         var out = String("[")
         if q.byte_length() > 0:
-            var first = True
-            var hits = _matches(q, c)
+            var n = 0
+            var hits = _matches(q, c, forge)
             for i in hits:
-                if not first:
-                    out += ","
-                first = False
-                var j = _lib_json(c.libs[i], c.categories[i] if i < len(c.categories) else String())
-                out.write(String(j[byte = : j.byte_length() - 1]), ',"match":"text"}')
-            for ref r in meaning_hits(c, qv, hits):
-                if not first:
-                    out += ","
-                first = False
-                var j = _lib_json(c.libs[r.index], c.categories[r.index] if r.index < len(c.categories) else String())
-                out.write(String(j[byte = : j.byte_length() - 1]), ',"match":"meaning","score":', r.score, "}")
+                if n >= limit:
+                    break
+                out.write("," if n > 0 else "", _row_json(c, i), ',"match":"text"}')
+                n += 1
+            for ref r in meaning_hits(c, qv, hits, forge):
+                if n >= limit:
+                    break
+                out.write("," if n > 0 else "", _row_json(c, r.index), ',"match":"meaning","score":', r.score, "}")
+                n += 1
         out += "]"
         return ok_json(out)
     except e:
@@ -247,17 +262,28 @@ def _lib_json(l: Library, category: String = String()) -> String:
     )
 
 
+def _row_json(c: Cache, i: Int) raises -> String:
+    """Repo `i` as `/api/repos` and `/api/search` list it, with its packages
+    on mojo-forge and no closing brace, so the caller can add fields."""
+    var j = _lib_json(c.libs[i], c.categories[i] if i < len(c.categories) else String())
+    return String(j[byte = : j.byte_length() - 1], ',"forge_packages":', c.packages_of(c.libs[i].repo))
+
+
 def index_json(req: Request, c: Cache, qv: List[Float32] = List[Float32]()) raises -> Response:
-    """Every repo; with `?q=`, only the ones `/api/search` finds (`search_json`)."""
+    """Every repo; with `?q=`, only the ones `/api/search` finds (`search_json`);
+    with `?forge=1`, only the ones that publish on mojo-forge."""
     if String(url_decode(req.query_param("q")).strip()).byte_length() > 0:
         return search_json(req, c, qv)
     var out = String("[")
     var first = True
+    var forge = req.query_param("forge") == "1"
     for i in range(len(c.libs)):
+        if forge and (i >= len(c.forged) or not c.forged[i]):
+            continue
         if not first:
             out += ","
         first = False
-        out += _lib_json(c.libs[i], c.categories[i] if i < len(c.categories) else String())
+        out.write(_row_json(c, i), "}")
     out += "]"
     return ok_json(out)
 
@@ -436,15 +462,8 @@ def repo_json(req: Request, c: Cache) raises -> Response:
                 out += ","
             first = False
             out.write('{"repo":', _q(n.repo), ',"score":', n.score, "}")
-        out += '],"forge_packages":['
-        for i in range(len(data.forge)):
-            ref p = data.forge[i]
-            out.write(
-                "," if i > 0 else "", '{"name":', _q(p.package), ',"version":', _q(p.version),
-                ',"url":', _q(forge_url(p.package)), "}",
-            )
         out.write(
-            '],"similar_from":{"model":', _q(c.embed_model), ',"model_rev":', _q(c.embed_rev),
+            '],"forge_packages":', packages_json(data.forge), ',"similar_from":{"model":', _q(c.embed_model), ',"model_rev":', _q(c.embed_rev),
             ',"snapshot":', c.embed_snapshot, ',"categories_version":', CATEGORIES_VERSION, "}}",
         )
         return ok_json(out)

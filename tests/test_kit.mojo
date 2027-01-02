@@ -4,7 +4,16 @@ reading Kit's replies."""
 from std.testing import TestSuite, assert_equal, assert_false, assert_raises, assert_true
 
 from jscan import Range, field, text
-from kit import broadcast_body, broadcast_id, content_html, find_subject, kit_error, preview
+from kit import (
+    broadcast_body,
+    broadcast_id,
+    content_html,
+    find_subject,
+    kit_error,
+    parse_broadcast,
+    preview,
+    update_body,
+)
 
 
 def test_preview() raises:
@@ -50,6 +59,44 @@ def test_broadcast_id() raises:
     assert_equal(broadcast_id('{"broadcast":{"id":7,"status":"draft","subject":"x"}}'), 7)
     with assert_raises():
         _ = broadcast_id('{"errors":["nope"]}')
+
+
+def _there(content: String, more: String = '"status":"draft","send_at":null,"public":false') -> String:
+    return String(
+        '{"broadcast":{"id":7,"subject":"Mine","preview_text":"Old line.","email_address":"a@b.test",',
+        more, ',"content":"', content, '"}}',
+    )
+
+
+def test_update() raises:
+    var d = parse_broadcast(_there("<p>old</p>"))
+    # Still what was put in it, or already the new content: may be updated.
+    assert_equal(d.kept("<p>old</p>\n", "<p>new</p>"), "")
+    assert_equal(d.kept("<p>older</p>", "<p>old</p>"), "")
+    # Anything else is the editor's.
+    assert_equal(d.kept("<p>was</p>", "<p>new</p>"), "kept: edited in Kit")
+    for more in [
+        '"status":"completed","send_at":null,"public":false',
+        '"status":"draft","send_at":"2026-12-28T15:00:00Z","public":false',
+        '"status":"draft","send_at":null,"public":true',
+    ]:
+        assert_equal(
+            parse_broadcast(_there("<p>old</p>", more)).kept("<p>old</p>", "<p>new</p>"), "kept: scheduled or sent"
+        )
+    var body = update_body(d, "2026-W52", "2026-W52-9", "Old line.", "New line.", "<p>new</p>")
+    var b = body.as_bytes()
+    var all = Range(0, len(b))
+    assert_equal(text(b, field(b, all, "subject")), "Mine")
+    assert_equal(text(b, field(b, all, "preview_text")), "New line.")
+    assert_equal(text(b, field(b, all, "email_address")), "a@b.test")
+    assert_equal(text(b, field(b, all, "content")), content_html("2026-W52", "<p>new</p>"))
+    assert_true('"public":false,"send_at":null' in body)
+    assert_false("subscriber_filter" in body or "email_template_id" in body)
+    # A preview text written in Kit stays.
+    body = update_body(d, "2026-W52", "2026-W52-9", "Another.", "New line.", "x")
+    assert_true('"preview_text":"Old line."' in body)
+    with assert_raises():
+        _ = parse_broadcast('{"errors":["nope"]}')
 
 
 def test_find_subject() raises:

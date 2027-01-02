@@ -207,6 +207,9 @@ def console_router(cache: Int, checks: Int, model: Int, live: Int, mcp: Int = 0,
     r.post("/editor/spotlight/:owner/:name", EditorSite(cache, dj, .edit_post))
     r.get("/editor/blogs", EditorSite(cache, dj, .blogs))
     r.post("/editor/blogs", EditorSite(cache, dj, .blogs_post))
+    r.get("/editor/weekly", EditorSite(cache, dj, .issue))
+    r.get("/editor/weekly/:week", EditorSite(cache, dj, .issue_edit))
+    r.post("/editor/weekly/:week", EditorSite(cache, dj, .issue_post))
     # MCP's Streamable HTTP: POST only, so a GET gets the router's 405.
     r.post("/mcp", McpSite(cache, model, mcp if mcp != 0 else new_mcp_state(String())))
     return r^

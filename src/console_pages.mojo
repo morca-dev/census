@@ -42,7 +42,8 @@ def site_pages() -> List[SitePage]:
                 "Every Mojo repo the census found, by lines of Mojo, files, stars, forks,"
                 " age or dependents, filterable by Mojo version, activity and category;"
                 " incidental Mojo repos (a few lines of Mojo in another language's repo)"
-                " are left out unless `?incidental=1`."
+                " are left out unless `?incidental=1`; `?forge=1` keeps the ones on mojo-forge,"
+                " with their packages."
             ),
             "/api/repos",
         ),
@@ -114,7 +115,8 @@ def api_pages() -> List[SitePage]:
             (
                 "The overview's numbers: repos, commits and lines of Mojo now and 30 days"
                 " ago, repos per Mojo version, monthly series, rising, most starred, most active and most"
-                " depended-on repos, and what the lake holds."
+                " depended-on repos, and what the lake holds. `?forge=1` counts only the repos"
+                " that publish on mojo-forge."
             ),
             "",
         ),
@@ -123,8 +125,10 @@ def api_pages() -> List[SitePage]:
             "All repos",
             (
                 "Every repo with its description, topics, stars, forks, license, lines of"
-                " Mojo, Mojo version, tooling, dependencies and category, incidental Mojo"
-                " ones included and marked; `?q=` keeps the ones /api/search finds."
+                " Mojo, Mojo version, tooling, dependencies, category and packages on mojo-forge"
+                " (`forge_packages`: name, version and page), incidental Mojo"
+                " ones included and marked; `?q=` keeps the ones /api/search finds,"
+                " `?forge=1` the ones on mojo-forge."
             ),
             "",
         ),
@@ -134,7 +138,8 @@ def api_pages() -> List[SitePage]:
             (
                 "The repos whose name, GitHub topics or description match `q`, then those"
                 ' related by meaning; each row as in /api/repos with `match` ("text" or'
-                ' "meaning").'
+                ' "meaning"). `&forge=1` searches only the repos on mojo-forge, by package'
+                " name too; `&limit=10` gives the first ten."
             ),
             "",
         ),

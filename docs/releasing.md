@@ -23,7 +23,10 @@ curl -fsSL https://github.com/morca-dev/morca/releases/latest/download/morca-het
 If the latest release's are older than that, run them from `deploy/hetzner` in a
 checkout of morca's main.
 
-Beta's settings are `ops-secrets/dev/hetzner.env`. Steps 1 to 3 and 5 run on the
+Beta's settings are `ops-secrets/dev/hetzner.env`, and what it runs
+differently from `morca.toml` is `morca.overlay.toml` beside it. A pipeline or
+secret that beta mustn't have needs a line there; a deploy checks the two
+together before it changes anything. Steps 1 to 3 and 5 run on the
 Mac mini (bgent) or the laptop: both have beta's hcloud context (`orca-dev`)
 and a SOPS key for `dev/`. Step 4 is the laptop's alone. A machine whose ssh key
 isn't the one `hetzner.env` names says so in its own
@@ -46,7 +49,7 @@ gh pr create --label no-changelog   # the label, or the fragment check fails
 ```
 
 Merge it once CI is green, then tag its merge commit `vX.Y.Z` (annotated). The
-tag's CI pushes `ghcr.io/morca-dev/census:X.Y.Z` and makes the GitHub release.
+tag's CI pushes `ghcr.io/mojourney/census:X.Y.Z` and makes the GitHub release.
 
 ## 2. Bring beta up, at production's tag
 
@@ -153,7 +156,7 @@ sha, so:
 
 1. Merge the fix to `main`, then merge `main` into `dev` and push it. Check
    first that `dev` has nothing that isn't on `main`, as it would ship too.
-2. Wait for `dev`'s CI to pass and `ghcr.io/morca-dev/census:<sha>` to exist.
+2. Wait for `dev`'s CI to pass and `ghcr.io/mojourney/census:<sha>` to exist.
 3. Follow steps 2 to 5 above with `<sha>` in place of `X.Y.Z`.
 
 `deploy.sh` runs and shows upgrade steps only for a version, so a commit's are

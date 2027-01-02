@@ -14,6 +14,7 @@ from iceberg.batch import ColumnBuilder, NestedBuilder, batch_of, batch_of_colum
 from iceberg.nested import ColumnTree
 from iceberg.catalog.filesystem import FilesystemCatalog
 from iceberg.schema import Schema
+from iceberg.transforms import PartitionField, PartitionSpec, parse_transform
 from morca.tables import Table as LakeTable
 from iceberg.json import json_quote
 from iceberg.types import P_DATE, P_TIMESTAMPTZ
@@ -30,7 +31,7 @@ from lake import (
     REPO_STATS_SCHEMA,
     REPO_VERSIONS_SCHEMA,
 )
-from model import Sources, Stored, count_days, libraries, stored_of, stored_total
+from model import Sources, Stored, count_days, libraries, read_sources, stored_of, stored_total
 from overview import Builder, top_gains
 
 # The tables here are written with iceberg's builders, as the pipelines
@@ -252,6 +253,38 @@ def test_libraries_with_head_versions() raises:
     _ = run(String("rm -rf '", dir, "'"))
 
 
+def test_sources_change_with_what_mojo_versions_writes() raises:
+    """A run of mojo_versions alone writes only mojo.repo_deps and
+    mojo.repo_versions: each has to make the console build again."""
+    var dir = String(getenv("TMPDIR", "/tmp"), "/census-test-model-", perf_counter_ns())
+    var cat = FilesystemCatalog.local(dir)
+    var deps_t = cat.create_table("mojo", "repo_deps", Schema.parse(REPO_DEPS_SCHEMA))
+    var vs = Schema.parse(REPO_VERSIONS_SCHEMA)
+    var versions_t = cat.create_table("mojo", "repo_versions", vs)
+    _ = setenv("MORCA_WAREHOUSE", dir)
+    var before = read_sources()
+    assert_true(read_sources().same_as(before))
+    var at = _us("2026-11-05")
+    var drows: List[RepoDep] = [
+        RepoDep("o/a", at, Dep("depends", "git", "b", "o/b", "dependencies", "pixi.toml")),
+    ]
+    _ = deps_t.append([repo_deps_batch(drows)])
+    var with_deps = read_sources()
+    assert_true(not with_deps.same_as(before), "mojo.repo_deps changed")
+    var v = List[ColumnBuilder]()
+    for i in range(10):
+        v.append(ColumnBuilder.of(vs, i + 1))
+    v[0].add(Datum.string_("o/a"))
+    v[1].add(ts(at))
+    for i in range(2, 7):
+        v[i].add(Datum.none())
+    v[7].add(Datum.string_("date"))
+    v[8].add(Datum.none())
+    v[9].add(Datum.none())
+    _ = versions_t.append([batch_of(v)])
+    assert_true(not read_sources().same_as(with_deps), "mojo.repo_versions changed")
+
+
 def _commit(mut c: List[ColumnBuilder], repo: String, day: String, seq: Int, lines: Int) raises:
     c[0].add(Datum.string_(repo))
     c[1].add(Datum.string_(String(repo, "-", seq)))
@@ -339,30 +372,30 @@ def test_duplicate_repo_rows_keep_numbers_with_names() raises:
 def _days_table(
     mut cat: FilesystemCatalog, name: String, keys: List[String]
 ) raises -> LakeTable:
-    """A table with a snapshot per entry of `keys`, each naming those
-    partitions in `orca.partitions` as morca's commits do."""
+    """A table partitioned by day, with a snapshot and a row for each of
+    `keys`."""
     var s = Schema.parse(
         '{"schema-id":0,"type":"struct","fields":['
-        '{"id":1,"name":"n","required":false,"type":"long"}]}'
+        '{"id":1,"name":"n","required":false,"type":"long"},'
+        '{"id":2,"name":"hour","required":true,"type":"timestamptz"}]}'
     )
-    var t = cat.create_table("gharchive", name, s)
-    for _ in range(len(keys)):
-        var c = ColumnBuilder.of(s, 1)
-        c.add(Datum.long_(1))
-        _ = t.append([batch_of([c^])])
-    # Read through morca.tables, as the model reads it; the summaries are
-    # changed in its copy of the metadata only.
-    var m = LakeTable.load(t.metadata.location)
-    for i in range(len(keys)):
-        m.metadata.snapshots[i].summary["orca.partitions"] = keys[i]
-    return m^
+    var spec = PartitionSpec(0, [PartitionField.single(2, 1000, "hour_day", parse_transform("day"))])
+    var t = cat.create_table("gharchive", name, s, spec)
+    for k in keys:
+        var n = ColumnBuilder.of(s, 1)
+        n.add(Datum.long_(1))
+        var at = ColumnBuilder.of(s, 2)
+        at.add(ts(_us(k) + 3_600_000_000))
+        _ = t.append([batch_of([n^, at^])])
+    # Read through morca.tables, as the model reads it.
+    return LakeTable.load(t.metadata.location)
 
 
 def test_days_loaded_with_and_without_the_events() raises:
     var dir = String(getenv("TMPDIR", "/tmp"), "/census-test-days-", perf_counter_ns())
     var cat = FilesystemCatalog.local(dir)
-    # Two days loaded with the events on: both tables name them (the events
-    # an hour a commit, repo_hour a day), as on today's lake.
+    # Two days loaded with the events on: both tables have them (the events
+    # an hour a commit, repo_hour a day).
     var events = _days_table(cat, "events", ["2024-06-11", "2024-06-11", "2024-06-12"])
     var on_rh = _days_table(cat, "repo_hour_on", ["2024-06-11", "2024-06-12"])
     var only_events = Sources()
@@ -373,10 +406,10 @@ def test_days_loaded_with_and_without_the_events() raises:
     assert_equal(both.days, only_events.days)
     assert_equal(both.first_day, only_events.first_day)
     assert_equal(both.last_day, only_events.last_day)
-    # Then a day with GHARCHIVE_EVENTS=off: only repo_hour names it, and
+    # Then a day with GHARCHIVE_EVENTS=off: only repo_hour has it, and
     # it counts; so does a lake whose events table is gone.
     var off_rh = _days_table(
-        cat, "repo_hour_off", ["2024-06-11", "2024-06-12", "2024-06-13", "backfill"]
+        cat, "repo_hour_off", ["2024-06-11", "2024-06-12", "2024-06-13"]
     )
     var after = Sources()
     count_days(after, Optional(events.copy()), Optional(off_rh.copy()))
@@ -388,15 +421,31 @@ def test_days_loaded_with_and_without_the_events() raises:
     assert_equal(no_events.days, 3)
     assert_equal(no_events.last_day, "2024-06-13")
     # The coverage counts the days up to `until` (none past it), and all of
-    # them without one; each day once, whichever table names it.
+    # them without one; each day once, whichever table has it.
     assert_equal(after.archive_days, 3)
-    # The raw events are kept for the days the events table names.
+    # The raw events are kept for the days the events table has.
     assert_equal(after.event_days, 2)
     assert_equal(no_events.event_days, 0)
     var until = Sources()
     count_days(until, Optional(events.copy()), Optional(off_rh^), "2024-06-12")
     assert_equal(until.days, 3)
     assert_equal(until.archive_days, 2)
+
+
+def test_days_outlive_their_snapshots() raises:
+    """Snapshots expire and the days they loaded still count; a stray event
+    of a day that wasn't loaded doesn't make it one."""
+    var dir = String(getenv("TMPDIR", "/tmp"), "/census-test-expired-", perf_counter_ns())
+    var cat = FilesystemCatalog.local(dir)
+    var rh = _days_table(cat, "repo_hour", ["2024-06-11", "2024-06-12", "2024-06-13"])
+    while len(rh.metadata.snapshots) > 1:
+        _ = rh.metadata.snapshots.pop(0)
+    var events = _days_table(cat, "events", ["2024-06-10", "2024-06-11"])
+    var src = Sources()
+    count_days(src, Optional(events^), Optional(rh^))
+    assert_equal(src.days, 3)
+    assert_equal(src.first_day, "2024-06-11")
+    assert_equal(src.event_days, 1)
 
 
 def test_coverage_skips_days_before_the_start() raises:

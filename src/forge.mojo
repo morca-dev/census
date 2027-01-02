@@ -60,6 +60,19 @@ def forge_url(package: String) -> String:
     return String(FORGE_URL, "/packages/", package)
 
 
+def packages_json(packages: List[ForgePackage]) -> String:
+    """`packages` as a JSON list: each one's name, version and page."""
+    var out = String("[")
+    for i in range(len(packages)):
+        ref p = packages[i]
+        out.write(
+            "," if i > 0 else "", '{"name":', json_quote(p.package), ',"version":', json_quote(p.version),
+            ',"url":', json_quote(forge_url(p.package)), "}",
+        )
+    out += "]"
+    return out^
+
+
 def forge_query(page: Int) -> String:
     """The GraphQL request for page `page` (from 0) of the channel's
     packages, each with its latest file's attestations and its oldest

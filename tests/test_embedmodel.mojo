@@ -1,53 +1,51 @@
 from std.os import makedirs, setenv, unsetenv
-from std.os.path import exists
-from std.testing import TestSuite, assert_equal, assert_true
+from std.testing import TestSuite, assert_equal
 
 from command import remove_tree
-from embedmodel import MIRROR_PATH, ensure_model, mirror_of, model_rev
+from embedmodel import ensure_model, model_files, model_rev
+
+comptime POOLING = """{
+  "word_embedding_dimension": 384,
+  "pooling_mode_cls_token": true,
+  "pooling_mode_mean_tokens": false,
+  "pooling_mode_max_tokens": false,
+  "pooling_mode_mean_sqrt_len_tokens": false
+}"""
+"""The pinned commit's 1_Pooling/config.json, to the byte."""
 
 
-def test_mirror_of_bucket() raises:
-    _ = unsetenv("MOJO_EMBED_MODEL_MIRROR")
-    _ = unsetenv("MOJO_EMBED_MODEL_URL")
-    assert_equal(
-        mirror_of("s3://orca-dev-warehouse/warehouse"),
-        String("s3://orca-dev-warehouse/", MIRROR_PATH),
-    )
-    assert_equal(mirror_of("s3://b"), String("s3://b/", MIRROR_PATH))
-    assert_equal(mirror_of("build/warehouse"), "")
+def test_a_whole_model_is_used_as_it_is() raises:
+    """No file is fetched or checked, so the directory can hold another
+    model than the pinned one."""
+    var dir = String("build/test_embedmodel/own")
+    remove_tree(dir)
+    makedirs(dir + "/1_Pooling", exist_ok=True)
+    for ref f in model_files():
+        with open(String(dir, "/", f[0]), "w") as out:
+            out.write("contents of ", f[0])
+    var rev = model_rev(dir)
+    assert_equal(ensure_model(dir), 0)
+    assert_equal(model_rev(dir), rev)
 
 
-def test_mirror_of_overrides() raises:
-    _ = setenv("MOJO_EMBED_MODEL_URL", "https://example.com/m")
-    assert_equal(mirror_of("s3://b/w"), "")
-    _ = setenv("MOJO_EMBED_MODEL_MIRROR", "/tmp/m")
-    assert_equal(mirror_of("s3://b/w"), "/tmp/m")
-    _ = unsetenv("MOJO_EMBED_MODEL_URL")
-    _ = unsetenv("MOJO_EMBED_MODEL_MIRROR")
-
-
-def test_fetches_from_mirror() raises:
-    var root = String("build/test_embedmodel")
-    # A run before this one left its model here, and nothing would be fetched.
+def test_a_missing_file_comes_from_the_store() raises:
+    """By its hash, with nothing downloaded: the asset store has it."""
+    var root = String("build/test_embedmodel/store")
     remove_tree(root)
-    var mirror = root + "/mirror"
-    var dir = root + "/model"
-    makedirs(mirror + "/1_Pooling", exist_ok=True)
-    for f in ["config.json", "vocab.txt", "1_Pooling/config.json", "model.safetensors"]:
-        with open(mirror + "/" + f, "w") as out:
-            out.write("contents of ", f)
-    _ = setenv("MOJO_EMBED_MODEL_MIRROR", mirror)
-    # Nothing to download from: everything has to come from the mirror.
-    _ = setenv("MOJO_EMBED_MODEL_URL", "http://127.0.0.1:9/none")
-    _ = setenv("MOJO_EMBED_MODEL_REV", model_rev(mirror))
-    var log = ensure_model(dir)
-    assert_equal(len(log), 4)
-    assert_true(exists(dir + "/1_Pooling/config.json"))
-    assert_equal(model_rev(dir), model_rev(mirror))
-    assert_equal(len(ensure_model(dir)), 0)
-    _ = unsetenv("MOJO_EMBED_MODEL_MIRROR")
-    _ = unsetenv("MOJO_EMBED_MODEL_URL")
-    _ = unsetenv("MOJO_EMBED_MODEL_REV")
+    makedirs(root + "/assets", exist_ok=True)
+    makedirs(root + "/model", exist_ok=True)
+    for ref f in model_files():
+        if f[0] == "1_Pooling/config.json":
+            with open(String(root, "/assets/", f[1]), "w") as out:
+                out.write(POOLING)
+        else:
+            with open(String(root, "/model/", f[0]), "w") as out:
+                out.write("contents of ", f[0])
+    _ = setenv("MORCA_ASSETS", root + "/assets")
+    assert_equal(ensure_model(root + "/model"), 1)
+    _ = unsetenv("MORCA_ASSETS")
+    with open(root + "/model/1_Pooling/config.json", "r") as got:
+        assert_equal(got.read(), POOLING)
 
 
 def main() raises:

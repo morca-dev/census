@@ -85,19 +85,6 @@ struct HttpSettings(ImplicitlyCopyable, Movable):
         )
 
 
-def get_bytes(url: String, timeout_ms: Int = 600_000) raises -> List[UInt8]:
-    """The body of a GET, raising on any status but 200."""
-    var c = _client(timeout_ms)
-    var req = Request(method="GET", url=url)
-    req.headers.set("User-Agent", USER_AGENT)
-    var resp = c.send(req)
-    if resp.status != 200:
-        raise Error("GET ", url, ": HTTP ", resp.status)
-    var body = List[UInt8]()
-    swap(body, resp.body)
-    return body^
-
-
 comptime _AHEAD = 1 << 25
 """How far the reader thread may run ahead of what the decoder released:
 32 MB of compressed input, a few seconds of decoding. Beyond it the thread

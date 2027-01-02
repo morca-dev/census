@@ -29,7 +29,7 @@ from console_pages import page_line
 comptime MORCA_DOCS = "https://morca.dev/docs"
 comptime MORCA_UI = "https://orca.mojourney.dev"
 comptime GH = "https://github.com/magmalake"
-comptime GH_CENSUS = "https://github.com/morca-dev/census"
+comptime GH_CENSUS = "https://github.com/mojourney/census"
 comptime GH_MORCA = "https://github.com/morca-dev/morca"
 
 comptime HOW_LEAD = (
@@ -134,7 +134,8 @@ comptime HOW_PIPELINES = (
     " since GH Archive's recent hours lack the push events that named most of"
     " them, asks the GitHub API"
     " about the candidates it hasn't checked before (or found not Mojo before,"
-    " when the search now says Mojo) and keeps the Mojo ones in"
+    " when the search now says Mojo) and keeps the Mojo ones (no forks, unless"
+    " they publish a package on mojo-forge) in"
     " <code>mojo.repos</code>, and every answer in"
     " <code>mojo.checked</code>.</li>"
     "<li><a href='"
@@ -239,7 +240,13 @@ comptime HOW_PIPELINES = (
     "<a href='"
     + MORCA_UI
     + "/pipelines/weekly_digest' rel=noopener>weekly_digest</a> writes each"
-    " issue of <a href='/weekly'>This Week in Mojo</a> on Mondays.</li>"
+    " issue of <a href='/weekly'>This Week in Mojo</a> on Mondays; <a href='"
+    + MORCA_UI
+    + "/pipelines/weekly_preview' rel=noopener>weekly_preview</a> shows its editor the"
+    " week so far each night, and <a href='"
+    + MORCA_UI
+    + "/pipelines/weekly_publish' rel=noopener>weekly_publish</a> publishes an edited"
+    " issue again.</li>"
     "<li><a href='"
     + MORCA_UI
     + "/pipelines/activity_watch' rel=noopener>activity_watch</a> checks every morning"
@@ -313,7 +320,7 @@ comptime HOW_PIPELINES = (
     + "/debug' rel=noopener>debugging a failed run</a>; the census's own code"
     " is <a href='"
     + GH_CENSUS
-    + "' rel=noopener>morca-dev/census</a>, and the <a"
+    + "' rel=noopener>mojourney/census</a>, and the <a"
     " href='https://morca.dev/getting-started/' rel=noopener>getting-started"
     " guide</a> builds it from scratch.</p>"
     "<p>How the pipelines got faster, with the measurements, is on the <a"

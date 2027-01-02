@@ -8,7 +8,7 @@ A lake of GitHub activity built on [magmalake](https://magmalake.dev), and
 a console that shows how Mojo repos have grown. Everything is Mojo, in
 one pixi project: [morca](https://github.com/morca-dev/morca)
 pipelines write Iceberg tables, the project's own `morca` schedules them,
-and a [flare](https://github.com/magmalake/flare_mlake) app reads the
+and a [flare](https://github.com/ehsanmok/flare) app reads the
 tables.
 
 It runs on one Hetzner Cloud server, with its tables in Hetzner Object
@@ -95,6 +95,7 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   so each run also adds GitHub's search for the `language:Mojo`
   repositories created that day (and, within a week of today, pushed
   since), whatever their name (`detect.search_candidates`). Forks are left out,
+  unless they publish a package on mojo-forge (`mojo.forge_packages`),
   and so is a repository it has under another name (renamed or
   transferred) when its row has GitHub's `repo_id`; one found before ids
   were recorded can be added again, and the console shows the two as one
@@ -243,8 +244,9 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   embedded again (`input_hash`), so most runs embed a few or none and
   commit nothing. All 1,216 repositories take about 2 s on an M4 and about
   7 s on four arm64 cores. The model isn't in the image: a run downloads
-  what `MOJO_EMBED_MODEL` lacks (133 MB) from Hugging Face, pinned to a
-  revision, and checks the weights' hash (`model_rev`).
+  what `MOJO_EMBED_MODEL` lacks (133 MB) from the stack's asset store
+  (`morca assets ls`) or, the first time, from Hugging Face, pinned to a
+  revision, and checks each file's hash.
 - **`pipelines/mojo_live.mojo`**: hourly partitions (morca `Hourly`), one run
   an hour that polls every 20 minutes until the hour ends: GitHub's GraphQL
   API gives the default-branch heads of 100 repositories a query (1 point),
@@ -305,10 +307,19 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   console counts them, a library without a description on GitHub with its
   README's first sentence (`src/readme.mojo`), into `digest.ecosystem`; `draft_issue` puts the two
   sections together as Markdown and HTML (`src/issue.mojo`) in
-  `digest.issues`, with a Blogs section last when the followed blogs
+  `digest.issues`, then what the forum talked about (`forum`,
+  `src/forum.mojo`, `digest.forum`), with a Blogs section last when the followed blogs
   published in the week (`digest.blog_posts`, below). Scheduled for Mondays at 04:30 Pacific ("This Week in
   Mojo" below). `tests/test_weekdigest.mojo`, `tests/test_draft.mojo` and
   `tests/test_issue.mojo` test it without git or the network.
+- **`pipelines/weekly_preview.mojo`**: daily at 07:30 UTC, the sections of
+  the week under way as they stand, for the editor's preview, into
+  `digest.sections` (`src/sections.mojo`). It publishes nothing.
+- **`pipelines/weekly_publish.mojo`**: weekly partitions, by hand ("Publish
+  again" in the editor): the week's text as edited since, around the sections
+  its issue went out with, into `digest.editions`; the site shows a week's
+  newest issue of that and `digest.issues`, and the week's draft in Kit gets
+  it too (`digest.kit_updates`), unless it was edited there, scheduled or sent.
 - **`pipelines/blog_feeds.mojo`**: daily partitions from 2026-12-21, at
   04:00 Pacific (half an hour before weekly_digest on Mondays). It reads
   the RSS 2.0 or Atom feed of each blog the editor follows (`src/blog_list.mojo`,
@@ -328,14 +339,19 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
   the name or description) and have fewer than 50 lines of Mojo, are
   left out of it and of the Overview's numbers unless `?incidental=1`:
   `src/incidental.mojo`), search by name, topic or
-  description (`/search`), the Mojo versions they moved to over time
+  description (`/search`); the header's switch, `?forge=1`, keeps those three
+  and their JSON to the repos that publish a package on mojo-forge
+  (`src/board.mojo` counts both sets), and adds its latest packages;
+  the Mojo versions they moved to over time
   (`/migrations`), and a page per repository (`/repos/<owner>/<name>`:
   current stars, forks and topics from the latest `mojo.repo_stats` row,
   stars per month from `mojo.activity`, releases and tags), each also as
   JSON under `/api/` (`/api/overview`, `/api/repos`, `/api/repos?q=`, ...),
   an MCP server for agents at `POST /mcp` (`src/console_mcp.mojo`: Streamable
   HTTP, stateless; read-only tools `search_repos`, `list_repos`, `get_repo`,
-  `similar_repos`, `version_adoption` and `overview`, and `get_more_tools`,
+  `similar_repos`, `version_adoption` and `overview`, each repo with its
+  packages on mojo-forge and the first two with a `forge` filter, and
+  `get_more_tools`,
   PostHog's tool for an agent to report a capability the server lacks, which
   reads nothing and only records the report in PostHog; at most
   `MCP_CALLS_PER_MINUTE` tool calls a minute per client, default 60),
@@ -360,7 +376,7 @@ GH Archive ──gharchive──▶ gharchive.events ──mojo_repos──▶ m
 What the magmalake libraries were missing while this was built is tracked as
 GitHub issues in each library's repository (morca, iceberg.mojo,
 dista.mojo, json_mlake, flare_mlake, deflate.mojo, threads.mojo, and mojoshelf);
-the census's own open work is in [this repository's issues](https://github.com/morca-dev/census/issues).
+the census's own open work is in [this repository's issues](https://github.com/mojourney/census/issues).
 
 ## Run it locally
 
@@ -379,8 +395,8 @@ zstd-mojo 0.1.5 they find their shared libraries without `CONDA_PREFIX`),
 though Postgres and `git` come from the pixi environment.
 
 ```sh
-pixi run build      # build/morca, build/console, build/{gharchive,mojo_repos,...}: links to two multi-call binaries
-pixi run build-gharchive   # one program alone (build-morca, build-console, build-mojo-stats...)
+pixi run build      # build/console, build/{gharchive,mojo_repos,...} (links to one binary), build/morca (a link to morca-mojo's)
+pixi run build-gharchive   # one program alone (build-console, build-mojo-stats...)
 pixi run test       # version ordering, history and tag parsing, events, activity, GitHub stats
 ```
 
@@ -449,9 +465,28 @@ most: the step makes none for a week that has a row in `digest.broadcasts`
 or a broadcast in Kit with the issue's subject (which it then records), and
 none for weeks older than the last one, so a backfill makes none. An edit
 made in Kit doesn't come back to the site, and a week run again adds a newer
-issue to the site but leaves Kit's draft as it was. To redo a week's draft,
+issue to the site but leaves Kit's draft as it was ("Publish again" in the
+editor updates it, below). To redo a week's draft,
 delete it in Kit and the week's row in `digest.broadcasts`, then run the
 week again.
+
+The issue's own words are written by hand too. On the console,
+`/editor/weekly` (behind the same login as the Spotlight pages below) opens
+the week to work on: Markdown around placeholders, each a line of its own
+(`{{intro}}`, `{{mojo}}`, `{{max}}`, `{{nightlies}}`, `{{spotlight}}`,
+`{{ecosystem}}`, `{{forge}}`, `{{blogs}}`). Monday's run puts each section
+where its placeholder is and publishes every other line as written, on the
+site and in Kit's draft. Move a placeholder to move its section, delete it to
+leave the section out; a week without a text gets them all in that order.
+Each night weekly_preview makes the sections of the week so far, and the
+page's preview shows the text around them. "Make it mine" puts a section in
+the text in place of its line, to edit; from then on it is the editor's, and
+no run changes it. After Monday's run, "Save and publish again" starts
+weekly_publish, which puts the edited text on the site, around the sections
+as they were published, and in Kit's draft. A draft edited in Kit, scheduled
+or sent is left as it is, and the page says so. A text is a
+JSON file beside the spotlight queue (`s3://<bucket>/editor/issues/<week>.json`,
+`src/issue_text.mojo`).
 
 The Spotlight can be chosen and written by hand. On the console,
 `/editor/spotlights` (and a Spotlight link on each library's page, shown
@@ -467,6 +502,15 @@ under the text (links, stars, forks, age, license) is added from the census,
 so leave those out of it. With nothing left in the queue the run picks and
 writes one itself. The queue is one JSON file per library beside the warehouse
 (`s3://<bucket>/editor/spotlights/`, `src/spotlight_queue.mojo`).
+
+Before the blogs comes "On the forum" (`{{forum}}`): up to eight threads that
+had posts on forum.modular.com in the week, each with a sentence or two by GLM
+5.3 on what it was about. The step reads the week's posts from the forum's
+public `/posts.json`, without the Nightly category; the titles, links and
+counts are the forum's, and a line that names no thread of the week or has a
+URL in it is dropped. If the forum or the model fails, the issue goes out
+without the section. A text saved before this section existed has no
+`{{forum}}` line: add one to have it.
 
 The issue ends with a Blogs section: the posts the followed blogs published
 in the week (Monday to Sunday UTC, as the rest of the issue), grouped by
@@ -657,16 +701,17 @@ that replaces the scheduler does by itself. To change a setting: edit
 
 morca's [dev stack](https://github.com/morca-dev/morca/blob/main/docs/hetzner.md#a-dev-stack)
 is a second, smaller server for trying a release or a deploy-script change
-before production. Its scheduler reads `morca.dev.toml` (the image has it at
-`/opt/morca/morca.dev.toml`; the stack sets `MORCA_CONFIG` to it): the same
-pipelines, without fills or the bgent pool, so it never backfills from 2023.
-CI keeps the two files' pipelines the same.
+before production. Its settings are `morca.toml` with the stack's
+[overlay](https://github.com/morca-dev/morca/blob/main/docs/hetzner.md#a-stacks-overlay)
+on it, a small file kept with the stack's own settings: the same pipelines,
+without the backfill from 2023 or the keys only production has. CI registers
+`morca.toml` alone and with an overlay like it (`tests/morca.overlay.toml`).
 
 Its server exists only while a release is being tried. A release's image is
-built from its tag (`ghcr.io/morca-dev/census:X.Y.Z`), checked on the dev stack
+built from its tag (`ghcr.io/mojourney/census:X.Y.Z`), checked on the dev stack
 and then promoted to production: [docs/releasing.md](docs/releasing.md) has the
 steps, and how to ship a commit without a release. A push to `dev` builds
-`ghcr.io/morca-dev/census:<short sha>` and `:dev`; main builds no image. To try
+`ghcr.io/mojourney/census:<short sha>` and `:dev`; main builds no image. To try
 a morca commit, pin it on `dev` (`morca-mojo = { git = ..., rev = "<sha>" }` in
 `pixi.toml`, then `pixi lock`) and push.
 
@@ -708,7 +753,7 @@ see a file bind-mounted from under `~/.config`: the mount shows up as an empty
 directory.
 
 ```sh
-docker run --rm -i --entrypoint sh -v orca-worker-secrets:/s ghcr.io/morca-dev/census:<tag> \
+docker run --rm -i --entrypoint sh -v orca-worker-secrets:/s ghcr.io/mojourney/census:<tag> \
   -c 'cat > /s/token && chmod 600 /s/token' < worker-token
 ```
 
@@ -721,7 +766,7 @@ docker run -d --name orca-worker --restart always \
   -e MORCA_WAREHOUSE=s3://census-mlake-dev/warehouse -e MORCA_LOGS=s3://census-mlake-dev/logs \
   -e AWS_REGION=nbg1 -e AWS_ENDPOINT_URL_S3=https://nbg1.your-objectstorage.com \
   -e MOJO_HISTORY_WORKDIR=/work/clones -v census-work:/work \
-  ghcr.io/morca-dev/census:<tag> worker --pool bgent --max-runs 3 --remote https://orca.mojourney.dev --token-file /etc/orca/w/token
+  ghcr.io/mojourney/census:<tag> worker --pool bgent --max-runs 3 --remote https://orca.mojourney.dev --token-file /etc/orca/w/token
 ```
 
 `--max-runs 3` lets the three pipelines run at once; the worker admits runs
@@ -835,8 +880,8 @@ Every table keeps thirty days of snapshots (morca's default) and
 `gharchive.events` a week (`lake.events_properties`, 168 hourly commits);
 each commit deletes the metadata files beyond the last hundred. The
 scheduler expires every table by that policy once a day through
-`build/morca_maintain` (`bin/morca_maintain.mojo`, built by `pixi run build`
-beside `morca`), keeping whatever a run that can still resume read or
+`morca_maintain` (morca-mojo's; `pixi run build` links it beside
+`build/morca`), keeping whatever a run that can still resume read or
 committed, and the last run's snapshots. By hand:
 
 ```

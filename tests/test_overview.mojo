@@ -16,6 +16,7 @@ from listing import (
     parse_list_query,
     select_repos,
     sorted_by,
+    with_forge,
     with_incidental,
     with_version,
 )
@@ -516,7 +517,27 @@ def test_select_incidental() raises:
     assert_equal(list_url(with_version(q, "1.x")), "/repos?sort=stars&version=1.x&incidental=1")
     assert_equal(list_url(with_incidental(q, False)), "/repos?sort=stars")
     assert_false(parse_list_query("", "", "", "", "", "", "", "yes").incidental)
-    # No marks given: nothing is left out.
+    # On mojo-forge: only its repos, the incidental ones too, under the
+    # other filters; and every link keeps it.
+    var forged: List[Bool] = [False, True, False, True]
+    var fq = with_forge(parse_list_query("stars", "", "", ""), True)
+    var on = select_repos(
+        fq, lines, files, stars, fams, active, none, no_news, no64, no64, no64, none, inc, forged,
+    )
+    assert_equal(len(on), 2)
+    assert_equal(on[0], 3)
+    assert_equal(on[1], 1)
+    assert_equal(
+        len(select_repos(
+            with_version(fq, "1.x"), lines, files, stars, fams, active, none, no_news, no64, no64, no64, none, inc,
+            forged,
+        )), 1,
+    )
+    assert_false(fq.has_filter())
+    assert_equal(list_url(sorted_by(fq, "lines")), "/repos?forge=1")
+    assert_true(parse_list_query("", "", "", "", "", "", "", "", "1").forge)
+    # No marks given: nothing is left out, and nothing is on mojo-forge.
+    assert_equal(len(select_repos(fq, lines, files, stars, fams, active)), 0)
     assert_equal(len(select_repos(parse_list_query("", "", "", ""), lines, files, stars, fams, active)), 4)
 
 

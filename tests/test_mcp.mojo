@@ -13,6 +13,7 @@ from console_cache import Cache, RepoData
 from console_live import LiveData
 from console_mcp import MORE_TOOLS_REPLY, McpState, Outcome, handle_mcp, listed_tool_names, tool_names
 from console_routes import console_router
+from forge import ForgePackage
 from jscan import Range, field, text
 from mcp_events import ClientIds, EventQueue, INTENT_MAX, McpEvent, event_json, session_id, trim_arguments
 from model import Library, Migration, Point, Release, VersionMonth
@@ -65,19 +66,19 @@ def _cache() raises -> Cache:
     c.similar["acme/tomlkit"] = [Neighbor("acme/http", 0.75)]
     c.version_rows.append(VersionMonth("2025-06", "25.1", 3))
     c.version_rows.append(VersionMonth("2025-07", "1.0", 2))
-    c.rising.append("acme/http")
-    c.rising_gain.append(5)
-    c.rising_forks.append(1)
-    c.rising_used_by.append(0)
-    c.rising_score.append(5)
-    c.rising_stars.append(40)
-    c.ov.repos = 2
-    c.ov.buckets = ["pre-1.0"]
-    c.ov.bucket_repos = [2]
-    c.ov.bucket_active = [2]
-    c.ov.families = ["25.x"]
-    c.ov.family_repos = [2]
-    c.ov.family_active = [2]
+    c.all.rising.append("acme/http")
+    c.all.rising_gain.append(5)
+    c.all.rising_forks.append(1)
+    c.all.rising_used_by.append(0)
+    c.all.rising_score.append(5)
+    c.all.rising_stars.append(40)
+    c.all.ov.repos = 2
+    c.all.ov.buckets = ["pre-1.0"]
+    c.all.ov.bucket_repos = [2]
+    c.all.ov.bucket_active = [2]
+    c.all.ov.families = ["25.x"]
+    c.all.ov.family_repos = [2]
+    c.all.ov.family_active = [2]
     return c^
 
 
@@ -110,13 +111,28 @@ def _with_incidental() raises -> Cache:
     c.history.append(Int64(l.commits))
     c.libs.append(l^)
     c.incidental = [False, False, True]
-    c.ov.incidental = 1
+    c.all.ov.incidental = 1
+    return c^
+
+
+def _with_forge() raises -> Cache:
+    """`_with_incidental`, whose exercises publish `drills` on mojo-forge."""
+    var c = _with_incidental()
+    c.forged = [False, False, True]
+    c.details["someone/exercises"] = RepoData()
+    c.details["someone/exercises"].forge.append(ForgePackage("drills", 20_815, 0, "0.3.0", "someone/exercises", "", 0, 0))
+    c.on_forge.rising.append("someone/exercises")
+    c.similar["acme/http"] = [Neighbor("someone/exercises", 0.5)]
     return c^
 
 
 def _router(state: Int, incidental: Bool = False) raises -> Router:
+    return _router_of(_with_incidental() if incidental else _cache(), state)
+
+
+def _router_of(var c: Cache, state: Int) raises -> Router:
     var p = unsafe_alloc[Swap[Cache]](1)
-    p.unsafe_write(Swap[Cache](_with_incidental() if incidental else _cache()))
+    p.unsafe_write(Swap[Cache](c^))
     var pc = unsafe_alloc[Swap[CheckRun]](1)
     pc.unsafe_write(Swap[CheckRun](CheckRun()))
     var pm = unsafe_alloc[Swap[QueryModel]](1)
@@ -287,6 +303,36 @@ def test_list_repos() raises:
     assert_true('"total":1' in rising)
     var recent = _body(_post(r, _call("list_repos", '{"sort":"recent","active":true}')))
     assert_true('"total":2' in recent)
+
+
+def test_forge() raises:
+    """Each repo has its packages on mojo-forge, and `forge` keeps
+    search_repos and list_repos to the repos that publish one."""
+    var r = _router_of(_with_forge(), _state())
+    comptime PACKAGES = (
+        '"forge_packages":[{"name":"drills","version":"0.3.0",'
+        '"url":"https://prefix.dev/channels/mojo-forge/packages/drills"}]'
+    )
+    # By the package's name, which only the search of mojo-forge looks at.
+    var s = _body(_post(r, _call("search_repos", '{"query":"drills","forge":true}')))
+    assert_true('"repo":"someone/exercises"' in s and PACKAGES in s, s)
+    assert_true('"url":"https://mojourney.dev/search?q=drills&forge=1"' in s, s)
+    assert_true('"results":[]' in _body(_post(r, _call("search_repos", '{"query":"drills"}'))))
+    assert_true('"results":[]' in _body(_post(r, _call("search_repos", '{"query":"toml","forge":true}'))))
+    var toml = _body(_post(r, _call("search_repos", '{"query":"toml"}')))
+    assert_true('"forge_packages":[]' in toml, toml)
+
+    var l = _body(_post(r, _call("list_repos", '{"forge":true}')))
+    assert_true('"total":1,"incidental_left_out":0' in l and PACKAGES in l, l)
+    assert_true('"url":"https://mojourney.dev/repos?sort=stars&forge=1"' in l, l)
+    var rising = _body(_post(r, _call("list_repos", '{"sort":"rising","forge":true}')))
+    assert_true('"url":"https://mojourney.dev/?forge=1"' in rising and PACKAGES in rising, rising)
+    assert_false("acme/http" in rising)
+    assert_true('"isError":true' in _body(_post(r, _call("list_repos", '{"forge":1}'))))
+
+    assert_true(PACKAGES in _body(_post(r, _call("get_repo", '{"repo":"someone/exercises"}'))))
+    assert_true('"forge_packages":[]' in _body(_post(r, _call("get_repo", '{"repo":"acme/http"}'))))
+    assert_true(PACKAGES in _body(_post(r, _call("similar_repos", '{"repo":"acme/http"}'))))
 
 
 def test_list_repos_incidental() raises:

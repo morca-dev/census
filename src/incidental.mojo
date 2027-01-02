@@ -8,7 +8,8 @@ GitHub says its main language is Mojo (`language`), a `pixi.toml` or
 changed a `.mojo` or `.🔥` file (`push`). The first two say the repository
 is a Mojo project; the third only that it has some Mojo. A repository is
 incidental when it entered by `push` alone (GitHub's search, which gives
-`language:Mojo` repositories, didn't give it either, and its name and
+`language:Mojo` repositories, didn't give it either, it publishes nothing on
+mojo-forge (no `forge` signal), and its name and
 description don't say Mojo: no `name` or `description` signal) and its
 history, once read, has fewer than `INCIDENTAL_LINES` lines of Mojo at its
 last commit.
@@ -47,13 +48,14 @@ def signals_of(found_by: String) -> List[String]:
 
 def push_only(found_by: String) -> Bool:
     """Whether the repository entered only by a pushed commit: accepted by
-    `push`, not given by GitHub's search for `language:Mojo`, and with no
+    `push`, not given by GitHub's search for `language:Mojo`, not publishing
+    on mojo-forge, and with no
     `name` or `description` signal (its name or description says Mojo, so it
     is a Mojo repository however little code it has yet)."""
     if how_of(found_by) != "push":
         return False
     for ref s in signals_of(found_by):
-        if s == "search" or s == "name" or s == "description":
+        if s == "search" or s == "name" or s == "description" or s == "forge":
             return False
     return True
 

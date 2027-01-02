@@ -5,7 +5,7 @@
   "description": "The Mojo ecosystem census: search public Mojo repos, their Mojo versions and growth.",
   "websiteUrl": "https://mojourney.dev/ai",
   "repository": {
-    "url": "https://github.com/morca-dev/census",
+    "url": "https://github.com/mojourney/census",
     "source": "github"
   },
   "version": "1.26.0",

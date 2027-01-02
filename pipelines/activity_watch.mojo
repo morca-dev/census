@@ -1,7 +1,7 @@
 """Checks every morning that mojo_activity is keeping up, and fails when it
 isn't, so the scheduler's run-failed alert reaches the phone through ntfy:
 one alert a day, at 05:15 Pacific, for as long as mojo.activity's newest
-day is more than `activitywatch.BEHIND_DAYS` days old. Production only (morca.dev.toml
+day is more than `activitywatch.BEHIND_DAYS` days old. Production only (beta's overlay
 leaves it off: the dev stack's mojo_activity is paused). It writes nothing.
 
 mojo_activity counts each repository's stars, pushes and releases per day

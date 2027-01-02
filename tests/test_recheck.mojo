@@ -112,6 +112,27 @@ def test_search_and_verify_disagreeing_costs_a_check_a_week() raises:
     assert_equal(len(to_ask(_searched(REPO), Dict[String, Bool](), asked, at + Int64(RECHECK_DAYS) * DAY)), 1)
 
 
+def test_fork_that_publishes_on_forge() raises:
+    # magmalake/postgres.mojo: a fork, once turned down as one.
+    var asked = Dict[String, Asked]()
+    answer(asked, _checked(REPO, _at(11, 5), "fork", "name"))
+    var found = Dict[String, Candidate]()
+    note(found, REPO, "forge", _at(11, 20))
+    var todo = to_ask(found, Dict[String, Bool](), asked, _at(11, 26))
+    assert_equal(len(todo), 1)
+    ref c = todo[0]
+    assert_equal(c.rank(), 0)
+    assert_equal(c.first_seen, _at(11, 5))
+    var fork = String(_reply("Mojo")).replace('"fork":false', '"fork":true')
+    assert_equal(repo_verdict(REPO, 200, fork, 10, c.has("forge")).outcome, "mojo")
+    # Publishing isn't enough: it still has to be a Mojo repository.
+    var other = String(_reply("Shell")).replace('"fork":false', '"fork":true')
+    assert_equal(repo_verdict(REPO, 200, other, 10, True).outcome, "")
+    # Asked once, whatever the answer.
+    answer(asked, Asked(_at(11, 26), "fork", c.copy()))
+    assert_equal(len(to_ask(found, Dict[String, Bool](), asked, _at(12, 26))), 0)
+
+
 def test_forks_and_gone_replies() raises:
     var fork = String(_reply("Mojo")).replace('"fork":false', '"fork":true')
     assert_equal(repo_verdict(REPO, 200, fork, 10).outcome, "fork")

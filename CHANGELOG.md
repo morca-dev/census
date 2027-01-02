@@ -3,6 +3,76 @@
 The fragments in [changes/](changes/README.md) are written here at each
 release.
 
+## 1.53.1 - 2026-12-31
+
+- **Morca 0.57.1**: TLS to the object store comes from the `tls` package, so a server that closes a connection during a request is an error and no longer ends the process (#372).
+
+## 1.53.0 - 2026-12-31
+
+- **Forge packages in search and the MCP tools**: `/api/search`, `/api/repos` and the MCP tools give each repo's mojo-forge packages, and `search_repos` and `list_repos` take `forge` to keep only the repos that have one (#370).
+
+## 1.52.0 - 2026-12-31
+
+- **One `morca.toml`**: what beta and the lab stack run differently is an overlay in ops-secrets, in place of `morca.dev.toml` and `morca.lab.toml`. Production's settings don't change. (#364)
+
+- **Built on morca's runtime image**: the image takes `morca`, `morca_maintain`, git, the CA certificates and `llvm-symbolizer` from `ghcr.io/morca-dev/morca-runtime`, and is distroless. The census builds only its console and pipelines. (#365)
+
+- **This Week in Mojo has an "On the forum" section**: up to eight threads from forum.modular.com, each with a short summary. An issue text saved earlier needs a `{{forum}}` line to have it. (#366)
+
+## 1.51.0 - 2026-12-30
+
+- **The embedding model comes from the stack's asset store** (`morca assets ls`), on morca 0.56.0: the first run after the deploy downloads it from Hugging Face once more, and the console shares that copy with deploy tools 0.39.4 or later. (#362)
+
+## 1.50.0 - 2026-12-29
+
+- **A Forge view**: the header's switch, or `?forge=1`, shows the home page, Repos
+  and Search for only the repos that publish a package on mojo-forge. (#359)
+
+- **Forks on mojo-forge**: a fork that publishes a package there now counts, such
+  as magmalake/postgres.mojo. (#360)
+
+## 1.49.0 - 2026-12-28
+
+- **The home page's mojo-forge card opens the channel**: click anywhere on it to
+  go to [mojo-forge on prefix.dev](https://prefix.dev/channels/mojo-forge). (#357)
+
+## 1.48.2 - 2026-12-28
+
+- **The census moved to github.com/mojourney/census**: its images are now
+  `ghcr.io/mojourney/census`, so set `MORCA_IMAGE` to that before deploying. (#355)
+
+## 1.48.1 - 2026-12-28
+
+- **The newsletter's MAX changelog links work again.** Modular moved the page to [max.modular.com/releases/nightly](https://max.modular.com/releases/nightly/); new issues link it there, and the site corrects the past ones.
+  (#353)
+
+## 1.48.0 - 2026-12-28
+
+- **Issue summaries without Markdown marks.** The home page card, the feed and the email preview no longer show the `*` and backticks of the first paragraph's italics and code.
+  (#350)
+
+- **The week's newsletter, ahead of time and after the fact.** The editor previews the week's real sections, made each night by the new weekly_preview (up to 11 cents a night), can take one over as their own text, and can publish an edited issue again, which updates the site and an untouched Kit draft (weekly_publish).
+  (#351)
+
+## 1.47.1 - 2026-12-28
+
+- **Morca 0.54.1, dista 0.10.1 and iceberg 0.18.3**, which use [ehsanmok/sqlite](https://github.com/ehsanmok/sqlite) instead of our fork of it (#349).
+
+## 1.47.0 - 2026-12-27
+
+- **A shorter top on the home page**: what the census is and its coverage moved into the "?" beside the title, so the Growth charts start higher. (#343)
+
+- **Loaded GH Archive days are counted from the data**, not from table snapshots, which expire while the data stays, so the home page's coverage no longer shrinks. (#344)
+
+- **Write This Week in Mojo around its sections**: `/editor/weekly` holds the editor's text for a week, with placeholders such as `{{mojo}}` that weekly_digest fills in; a week without a text is assembled as before. Issues can use `**bold**` and `*italics*`. (#345)
+
+## 1.46.0 - 2026-12-27
+
+- **C declarations come from `libc`.** The census calls C through the shared [`libc`](https://github.com/magmalake/libc.mojo) package, and pins the Morca, dista and library revisions that do too (#340).
+
+- **Growth and Rising come first on the home page**, ahead of the Mojo versions and categories, and the mojo-forge chart leads Growth and reaches back to the first upload, 2026-12-18. (#341)
+- **A `mojo_versions` run alone now refreshes the console**: it watches `mojo.repo_versions` and `mojo.repo_deps` too, so new dependency links show at its next look instead of when another table changes. (#341)
+
 ## 1.45.0 - 2026-12-27
 
 - **No libcurl in the image.** S3 and HTTP requests run on objectstore's own transport (evloop and OpenSSL), which reads no proxy variables (#333).

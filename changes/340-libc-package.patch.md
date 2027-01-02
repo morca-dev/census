@@ -1,1 +1,0 @@
-- **C declarations come from `libc`.** The census calls C through the shared [`libc`](https://github.com/magmalake/libc.mojo) package, and pins the Morca, dista and library revisions that do too (#340).

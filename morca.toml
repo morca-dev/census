@@ -3,6 +3,12 @@
 # /opt/morca/morca.toml (MORCA_CONFIG) and the binaries at /opt/morca/pipelines.
 # To change a setting: edit this file, merge, deploy the new image, register
 # again. morca-dev/morca docs/morca-toml.md and docs/hetzner.md say more.
+#
+# These are production's settings. What another stack runs differently (beta
+# never backfills, has no Kit key...) is in its overlay, laid on this file:
+# <stack>/morca.overlay.toml in ops-secrets, beside the stack's hetzner.env.
+# tests/morca.overlay.toml is one like beta's, for CI. A pipeline only
+# another stack runs is here with enabled = false.
 
 [defaults]
 # One run of a pipeline at a time. Concurrent commits to one table are safe
@@ -145,7 +151,8 @@ secrets = { GITHUB_TOKEN = "orca/github-token" }
 # Daily at 07:00 UTC, after mojo_stats; embeds only the repositories whose
 # name, description or topics changed (about 180 a second on the CAX21's
 # four cores, ~310 MB). The model isn't in the image: the first run after a
-# deploy downloads it (133 MB) into MOJO_EMBED_MODEL and checks its hash.
+# deploy fetches it (133 MB) into MOJO_EMBED_MODEL from the stack's asset store
+# (morca assets ls), or from Hugging Face when the store lacks it.
 [pipelines.mojo_embed]
 memory_gb = "auto..2"
 env = { MOJO_EMBED_MODEL = "/tmp/mojo-census/models/bge-small-en-v1.5" }
@@ -201,6 +208,20 @@ concurrency = { key = "mojo_repo_rows", limit = 1 }
 memory_gb = "auto..4"
 secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key", KIT_API_KEY = "orca/kit-api-key" }
 
+# The week's sections so far, for the editor's preview
+# (pipelines/weekly_preview.mojo): daily at 07:30 UTC, the draft's and the
+# forum's requests to GLM 5.3 as weekly_digest makes them (up to 5 to 11
+# cents a night, and a few for the forum).
+[pipelines.weekly_preview]
+memory_gb = "auto..4"
+secrets = { MODULAR_API_KEY = "orca/modular-cloud-api-key" }
+
+# "Publish again" on the editor's page (pipelines/weekly_publish.mojo), by
+# hand only: a new issue from the edited text, and Kit's draft updated.
+[pipelines.weekly_publish]
+memory_gb = "auto..1"
+secrets = { KIT_API_KEY = "orca/kit-api-key" }
+
 # mojo-forge's packages (pipelines/mojo_forge.mojo): daily at 05:30 UTC, two
 # small requests to prefix.dev's public API, no key.
 [pipelines.mojo_forge]
@@ -219,6 +240,15 @@ memory_gb = "auto..1"
 # is behind (pipelines/activity_watch.mojo). It reads one column.
 [pipelines.activity_watch]
 memory_gb = "auto..1"
+
+# Runs with known peaks, to check the memory and cores morca learns to ask
+# for (morca #269, census #97). Not in production: beta's and the lab stack's
+# overlays turn it on. pipelines/ballast.mojo has each day's peaks. By hand:
+#   docker exec scheduler morca backfill ballast 2011-01-01..2011-01-22
+[pipelines.ballast]
+enabled = false
+memory_gb = "auto"
+cpus = "auto"
 
 # The console (bin/console.mojo), as the stack runs it beside the UI
 # (morca docs/morca-toml.md, Apps). Declared so it gets MODULAR_API_KEY, for

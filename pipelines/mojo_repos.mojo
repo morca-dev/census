@@ -24,6 +24,11 @@ each run also asks GitHub's search for the `language:Mojo` repositories
 created that day (and, within a week of today, pushed since), whatever their
 name (`detect.search_candidates`), and checks them with the rest.
 
+Forks are left out, but for one that publishes a package on mojo-forge
+(mojo.forge_packages): a library of its own, as magmalake/postgres.mojo is.
+Each run adds the repositories that publish there to its candidates, so such
+a fork is found, and asked about again if it was once answered `fork`.
+
 GitHub allows 60 API requests an hour without a token, so a run checks at
 most `MOJO_REPOS_BUDGET` candidates (default 25, or 1000 with
 `GITHUB_TOKEN`), strongest signs first, and stops early when the rate limit
@@ -40,6 +45,7 @@ from parquet import RecordBatch
 
 from cols import col, i64_at, str_at
 from detect import Asked, Candidate, RepoInfo, Verdict, answer, note, search_candidates, to_ask, verify
+from forge import read_forge
 from hourindex import candidates_from
 from days import days_of
 from jscan import days_from_civil
@@ -47,6 +53,7 @@ from names import NameRow, Names, names_from
 from lake import (
     CHECKED,
     CANDIDATES,
+    FORGE_PACKAGES,
     REPOS,
     add_str_or_null,
     add_strs,
@@ -231,6 +238,12 @@ def find_repos(mut ctx: Ctx, d: Day) raises -> Int:
         note(found, c.repo, "search", c.first_seen)
     ctx.log(String("GitHub search: ", len(searched[0]), " Mojo repositories, ", from_search, " not among the events' candidates"))
 
+    # The repositories that publish on mojo-forge, forks among them: the
+    # search leaves forks out, and `verify` does unless they are here.
+    for ref p in read_forge().latest:
+        if p.repo:
+            note(found, p.repo, "forge", p.first_published if p.first_published > 0 else p.fetched_at)
+
     # Leave out what an earlier day already settled: a repository already in
     # mojo.repos, or one GitHub already answered about (`mojo`, `fork` or
     # `gone`), each asked about once. `unchecked`, which means no budget was
@@ -354,12 +367,12 @@ comptime FindRepos = Step[
     find_repos,
     Mapped,
     retries=1,
-    reads=[CANDIDATES],
+    reads=[CANDIDATES, FORGE_PACKAGES],
     writes=[REPOS, CHECKED],
 ]
 # `sensor=True`: no schedule; the scheduler starts a run when gharchive (or
-# gharchive_index) commits a snapshot of `gharchive.candidates`, for the days
-# that snapshot holds. Left at `max_runs=1`, days are checked one at a time,
+# gharchive_index) commits a snapshot of `gharchive.candidates`, or mojo_forge
+# one of `mojo.forge_packages`, for the days that snapshot holds. Left at `max_runs=1`, days are checked one at a time,
 # which the `known`/`asked` reads above rely on.
 comptime MojoRepos = Pipeline[
     "mojo_repos",

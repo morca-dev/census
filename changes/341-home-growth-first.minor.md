@@ -1,1 +1,0 @@
-- **Growth and Rising come first on the home page**, ahead of the Mojo versions and categories, and the mojo-forge chart leads Growth and reaches back to the first upload, 2026-12-18. (#341)

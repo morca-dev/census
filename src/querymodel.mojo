@@ -76,8 +76,7 @@ def semantic_on() -> Bool:
 def load_model() raises -> QueryModel:
     """Downloads the model if it's missing and loads it."""
     var dir = getenv("MOJO_EMBED_MODEL", CONSOLE_MODEL)
-    for ref line in ensure_model(dir):
-        print("console:", line)
+    _ = ensure_model(dir)
     var rev = model_rev(dir)
     return QueryModel(Loaded(Encoder(dir), rev))
 

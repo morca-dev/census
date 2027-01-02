@@ -351,7 +351,7 @@ def _tidy(s: String) -> String:
 
 def _overview_text(c: Cache) -> String:
     """The overview's numbers (as `/api/overview` has them), as text."""
-    ref ov = c.ov
+    ref ov = c.all.ov
     var out = String(
         "# The numbers\n\nAs of ",
         micros_to_iso(c.sources.as_of_ms * 1000),
@@ -407,17 +407,17 @@ def _overview_text(c: Cache) -> String:
             _n(Int64(ov.bucket_active[i])),
             " active\n",
         )
-    if len(c.rising) > 0:
+    if len(c.all.rising) > 0:
         out += "\n## Rising (stars gained in 30 days)\n\n"
-        for i in range(len(c.rising)):
-            out.write("- ", c.rising[i], ": +", c.rising_gain[i], " stars, +", c.rising_forks[i], " forks\n")
-    if len(c.active_repos) > 0:
+        for i in range(len(c.all.rising)):
+            out.write("- ", c.all.rising[i], ": +", c.all.rising_gain[i], " stars, +", c.all.rising_forks[i], " forks\n")
+    if len(c.all.active_repos) > 0:
         out += "\n## Most active (commits in 30 days)\n\n"
-        for i in range(len(c.active_repos)):
-            out.write("- ", c.active_repos[i], ": ", c.active_commits[i], " commits\n")
-    if len(c.depended) > 0:
+        for i in range(len(c.all.active_repos)):
+            out.write("- ", c.all.active_repos[i], ": ", c.all.active_commits[i], " commits\n")
+    if len(c.all.depended) > 0:
         out += "\n## Most depended on\n\n"
-        for ref d in c.depended:
+        for ref d in c.all.depended:
             out.write("- ", d.name, ": used by ", d.used_by, " census repos\n")
     if len(ov.months) > 0:
         out += "\n## Per month (repos, commits, lines of Mojo at the month's end)\n\n"

@@ -37,7 +37,7 @@ struct Candidate(Copyable, Movable):
     var repo: String
     var signals: String
     """Comma-separated: `language`, `search`, `push`, `manifest`,
-    `description`, `name`."""
+    `description`, `name`, `forge` (it publishes a package on mojo-forge)."""
     var first_seen: Int64
     var sha: String
     """A pushed commit that may touch `.mojo` files, for `verify`."""
@@ -63,7 +63,7 @@ struct Candidate(Copyable, Movable):
         """Lower is checked first: the strongest signs, and the cheapest.
         mojo_repos checks in this order because its GitHub budget may run out
         before the list does."""
-        if self.has("language") or self.has("search"):
+        if self.has("language") or self.has("search") or self.has("forge"):
             return 0
         if self.has("push"):
             return 1
@@ -351,10 +351,11 @@ def _commit_touches_mojo(repo: String, sha: String, mut remaining: Int) raises -
     return False
 
 
-def repo_verdict(repo: String, status: Int, body: String, remaining: Int) -> Verdict:
+def repo_verdict(repo: String, status: Int, body: String, remaining: Int, publishes: Bool = False) -> Verdict:
     """The verdict GitHub's `GET /repos/{owner}/{repo}` reply settles on its
     own (`limited`, `gone`, `fork`, or `mojo` by `language`), or outcome ""
-    with the repository's fields when `verify` has to look further."""
+    with the repository's fields when `verify` has to look further. A fork
+    that `publishes` a package on mojo-forge is checked as any repository."""
     var empty = RepoInfo(repo, 0, 0, 0, "", "", "", 0, "", False, List[String](), 0)
     # GitHub answers 403 or 429 when the rate limit is used up: not a verdict
     # on the repository, so the caller stops and tries it again later.
@@ -365,7 +366,7 @@ def repo_verdict(repo: String, status: Int, body: String, remaining: Int) -> Ver
     if status != 200:
         return Verdict("gone", String("HTTP ", status), empty^, remaining)
     var info = parse_repo(body)
-    if info.fork:
+    if info.fork and not publishes:
         # Forks of modular/mojo are most "Mojo" repositories in the events;
         # they aren't libraries.
         return Verdict("fork", "", info^, remaining)
@@ -380,7 +381,7 @@ def verify(c: Candidate) raises -> Verdict:
     (raw files, which GitHub doesn't count against the API limit), and the
     pushed commit (a second API call, made only if budget is left)."""
     var r = github(String("/repos/", c.repo))
-    var v = repo_verdict(c.repo, r.status, r.body, r.remaining)
+    var v = repo_verdict(c.repo, r.status, r.body, r.remaining, c.has("forge"))
     if v.outcome.byte_length() > 0:
         return v^
     var info = v.info.copy()
@@ -438,10 +439,13 @@ def ask_again(a: Asked, c: Candidate, now: Int64) -> Bool:
     with a few `.mojo` files and become a Mojo one later): at once if that
     answer was given without the search's word, else once `RECHECK_DAYS`
     have passed, so a repository the search keeps giving and `verify` keeps
-    turning down costs a check a week, not one a day. `mojo`, `fork` and
-    `gone` stand."""
+    turning down costs a check a week, not one a day. `fork` is asked again
+    once, when the repository publishes on mojo-forge. `mojo` and `gone`
+    stand."""
     if a.pending():
         return True
+    if a.outcome == "fork":
+        return c.has("forge") and not a.candidate.has("forge")
     if a.outcome != "not mojo" or not c.has("search"):
         return False
     return not a.candidate.has("search") or now - a.at >= Int64(RECHECK_DAYS) * 86_400_000_000

@@ -5,7 +5,11 @@ through API v4, and an editor sends it from there. Nothing here sends.
 At most one broadcast per week, two ways: `digest.broadcasts` records the
 broadcast made for each week, and before making one Kit's own list is read
 for a broadcast with the issue's subject (`find_subject`), so a run that
-made one and failed before recording it doesn't make a second."""
+made one and failed before recording it doesn't make a second.
+
+weekly_publish updates a week's draft with a newer issue, and only one that
+still holds what was put in it (`Broadcast.kept`): one edited in Kit is the
+editor's, and one scheduled or sent is past changing."""
 
 from jscan import Range, each, field, text
 from lake import json_quote
@@ -73,6 +77,74 @@ def broadcast_id(body: String) raises -> Int64:
     if id <= 0:
         raise Error("no broadcast id in Kit's reply: ", body[byte = 0 : min(body.byte_length(), 300)])
     return id
+
+
+def _raw(b: Span[UInt8, _], obj: Range, key: String) -> String:
+    """A value as it is written in the JSON, `null` when absent."""
+    var r = field(b, obj, key)
+    if not r.found():
+        return "null"
+    return String(StringSpan(unsafe_from_utf8=b[r.start : r.end]))
+
+
+def _text(b: Span[UInt8, _], obj: Range, key: String) -> String:
+    """A string value, "" when null or absent."""
+    return String() if _raw(b, obj, key) == "null" else text(b, field(b, obj, key))
+
+
+@fieldwise_init
+struct Broadcast(Copyable, Movable):
+    """What `GET /v4/broadcasts/<id>` says of one."""
+
+    var status: String
+    var scheduled: Bool
+    var public: Bool
+    var subject: String
+    var preview: String
+    var content: String
+    var email_address: String
+    """As JSON: a string or `null`."""
+
+    def kept(self, was: String, new: String) -> String:
+        """Why it must be left as it is, "" when it may be updated. `was` is
+        the content last put in it (`content_html`), `new` what would be."""
+        if self.status != "draft" or self.scheduled or self.public:
+            return "kept: scheduled or sent"
+        var now = self.content.strip()
+        if now != was.strip() and now != new.strip():
+            return "kept: edited in Kit"
+        return ""
+
+
+def parse_broadcast(body: String) raises -> Broadcast:
+    _ = broadcast_id(body)
+    var b = body.as_bytes()
+    var o = field(b, Range(0, len(b)), "broadcast")
+    return Broadcast(
+        _text(b, o, "status"), _raw(b, o, "send_at") != "null", _raw(b, o, "public") == "true",
+        _text(b, o, "subject"), _text(b, o, "preview_text"), _text(b, o, "content"),
+        _raw(b, o, "email_address"),
+    )
+
+
+def update_body(
+    was: Broadcast, week: String, issue_id: String, was_summary: String, summary: String, html: String
+) -> String:
+    """The JSON for `PUT /v4/broadcasts/<id>`: the new issue's content, still
+    a draft. The subject and sender are sent back as Kit has them, and so is
+    the preview text if it isn't the one made from `was_summary`. The
+    template and the recipients are left out, which keeps them."""
+    var line = was.preview
+    if not line or line == preview(was_summary):
+        line = preview(summary)
+    return String(
+        '{"subject":', json_quote(was.subject),
+        ',"preview_text":', json_quote(line),
+        ',"description":', json_quote(String("This Week in Mojo ", week, ", issue ", issue_id)),
+        ',"content":', json_quote(content_html(week, html)),
+        ',"email_address":', was.email_address,
+        ',"public":false,"send_at":null}',
+    )
 
 
 @fieldwise_init

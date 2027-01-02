@@ -30,7 +30,7 @@ comptime REPO_URL = "https://github.com/modular/modular"
 comptime MOJO_CHANGELOG = "Mojo/docs/site/nightly-changelog.md"
 comptime MAX_CHANGELOG = "max/docs/site/nightly-changelog.md"
 comptime MOJO_CHANGELOG_URL = "https://mojolang.org/releases/nightly/"
-comptime MAX_CHANGELOG_URL = "https://max.modular.com/nightly-changelog/"
+comptime MAX_CHANGELOG_URL = "https://max.modular.com/releases/nightly/"
 
 comptime PIN_PREFIX = "[Release] Pin lockfiles to Mojo "
 """How the subject of a nightly's lockfile-pin commit starts; the rest is

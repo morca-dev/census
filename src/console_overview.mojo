@@ -8,9 +8,9 @@ from morca.civil import now
 
 from charts import compact, compact_bytes, donut, line_chart
 from days import day_text
-from forge import FORGE_URL, Forge
+from forge import FORGE_URL, Forge, forge_url
 from jscan import micros_to_iso
-from listing import ListQuery, list_url, with_category, with_new
+from listing import ListQuery, left_out, list_url, with_active, with_category, with_estimate, with_new, with_version
 from categories import CATEGORIES_VERSION, VOTERS, category_keys, category_title
 from model import Stored, stored_total
 from overview import (
@@ -20,11 +20,12 @@ from overview import (
     Overview,
     archive_days_due,
     bucket_color,
+    top_gains,
 )
 
 from console_cache import Cache, refresh_secs
 from console_how import MORCA_UI
-from console_layout import _empty, _gone_mark, _help, _n, _page, _this_month
+from console_layout import _empty, _gone_mark, _help, _n, _or_dash, _page, _this_month
 from console_pages import page_json, page_line
 from console_list import _raw_query, incidental_title
 from console_weekly import weekly_teaser
@@ -73,7 +74,7 @@ def _input_kpi(c: Cache) -> String:
         note = String(
             compact(all.records), " records in ", len(src.stored), " table" if len(src.stored) == 1 else " tables",
             ", from ", _n(Int64(src.days)), " day" if src.days == 1 else " days", " of GH Archive and ",
-            _n(Int64(c.ov.with_history)), " git history" if c.ov.with_history == 1 else " git histories",
+            _n(Int64(c.all.ov.with_history)), " git history" if c.all.ov.with_history == 1 else " git histories",
         )
     var events_line = String(
         "not kept for any day loaded so far" if events.records == 0
@@ -129,6 +130,7 @@ def _forge_card(f: Forge, r: String) -> String:
             " A repo that publishes some links to them from its page.",
         ),
         True,
+        FORGE_URL,
     )
 
 
@@ -142,22 +144,27 @@ def _pct(part: Int, whole: Int) -> String:
     return String(tenths // 10, ".", tenths % 10, "%")
 
 
-def _categories_card(c: Cache) -> String:
+def _repos_query(forge: Bool, sort: String = String("lines")) -> ListQuery:
+    """The Repos page sorted by `sort`, in the scope of this page."""
+    return ListQuery(sort, False, String(), False, String(), False, String(), forge=forge)
+
+
+def _categories_card(c: Cache, forge: Bool = False) -> String:
     """Repos per category (`categories.categorize`), each linking to them;
     nothing before mojo_embed has run."""
     if c.embed_snapshot < 0 or len(c.categories) != len(c.libs):
         return String()
+    var any = _repos_query(forge)
     var per = Dict[String, Int]()
     for i in range(len(c.categories)):
         ref k = c.categories[i]
-        if k.byte_length() > 0 and not (i < len(c.incidental) and c.incidental[i]):
+        if k.byte_length() > 0 and not left_out(any, i, c.incidental, c.forged):
             per[k] = per.get(k, 0) + 1
     var total = 0
     for e in per.items():
         total += e.value
     if total == 0:
         return String()
-    var any = ListQuery(String("lines"), False, String(), False, String(), False, String())
     var h = String(
         "<h2>Repos by category",
         _help(
@@ -185,15 +192,14 @@ def _categories_card(c: Cache) -> String:
     return h^
 
 
-def _family_url(f: String, active: Bool, estimate: Bool = False) -> String:
-    return list_url(ListQuery(String("lines"), False, f, active, String(), estimate, String()))
+def _family_url(f: String, active: Bool, estimate: Bool = False, forge: Bool = False) -> String:
+    return list_url(with_version(with_active(with_estimate(_repos_query(forge), estimate), active), f))
 
 
-def _family_donut(c: Cache, active: Bool, estimate: Bool = False) -> String:
+def _family_donut(ov: Overview, active: Bool, estimate: Bool = False, forge: Bool = False) -> String:
     """A donut of the repos per Mojo version family (the ones active in the
     last year when `active`), each slice a link to the filtered Repos table,
     and a legend with the numbers."""
-    ref ov = c.ov
     var labels = List[String]()
     var values = List[Int]()
     var colors = List[String]()
@@ -212,7 +218,7 @@ def _family_donut(c: Cache, active: Bool, estimate: Bool = False) -> String:
         labels.append(names[i])
         values.append(n)
         colors.append(bucket_color(names[i]))
-        hrefs.append(_family_url(names[i], active, estimate))
+        hrefs.append(_family_url(names[i], active, estimate, forge))
     var what = String("active in the last year") if active else String("all")
     var svg = donut(
         labels, values, colors, hrefs, String(total), String("repos"),
@@ -340,7 +346,10 @@ def _curve_card(
     percent: Bool,
     note: String,
     area: Bool = False,
+    href: String = String(),
 ) -> String:
+    """A line chart in a card, `note` behind its "?". With `href`, the title
+    links there and so does the rest of the card, but for the "?"."""
     var last = months[len(months) - 1]
     var aria = String("Line chart: ", title, ", ", months[0], " to ", last)
     var now_vals = List[String]()
@@ -350,8 +359,12 @@ def _curve_card(
     # The class lets the chart's text be sized for small screens.
     svg = svg.replace("<svg viewBox", "<svg class=lc viewBox", )
     var id = String("h-", title.lower().replace(" ", "-"))
+    var head = html_escape(title)
+    if href.byte_length() > 0:
+        head = String("<a href='", html_escape(href), "' rel=noopener>", head, " &#8599;</a>")
     return String(
-        "<div class=card><h3>", html_escape(title), _help(id, title, note), "</h3>", svg,
+        "<div class='card to'>" if href.byte_length() > 0 else "<div class=card>",
+        "<h3>", head, _help(id, title, note), "</h3>", svg,
         _legend(names, colors, now_vals), "</div>",
     )
 
@@ -430,24 +443,26 @@ def _months_from(m: List[String], start: Int) -> List[String]:
     return out^
 
 
-def home_url(estimate: Bool, r: String, anchor: String = "") -> String:
-    """`/` with `?estimate=1` and `?range=` when not the defaults."""
+def home_url(estimate: Bool, r: String, anchor: String = "", forge: Bool = False) -> String:
+    """`/` with `?estimate=1`, `?range=` and `?forge=1` when not the defaults."""
     var q = String()
     if estimate:
         q += "estimate=1"
     if r != DEFAULT_RANGE:
         q.write("&" if q else "", "range=", r)
+    if forge:
+        q.write("&" if q else "", "forge=1")
     return String("/", "?" if q else "", q, anchor)
 
 
-def _range_picker(estimate: Bool, r: String) -> String:
+def _range_picker(estimate: Bool, r: String, forge: Bool = False) -> String:
     """The Growth charts' range links, the current one marked."""
     var labels: List[String] = ["Last 3 months", "Last 12 months", "All"]
     var h = String("<nav class=range aria-label='Time range of the growth charts'>")
     var keys = _ranges()
     for i in range(len(keys)):
         h.write(
-            "<a href='", html_escape(home_url(estimate, keys[i], "#growth")), "'",
+            "<a href='", html_escape(home_url(estimate, keys[i], "#growth", forge)), "'",
             " aria-current=true" if keys[i] == r else "", ">", labels[i], "</a>",
         )
     h += "</nav>"
@@ -487,6 +502,132 @@ def _incidental_note(n: Int) -> String:
     )
 
 
+def _title(coverage: String = String()) -> String:
+    """The page's title, with what the census is and its `coverage` in the
+    help beside it, so the charts start high on the page."""
+    return String(
+        "<h1>Mojourney: the Mojo ecosystem census",
+        _help(
+            "h-census", "the census",
+            String(
+                "How the Mojo language is being used on GitHub: the repos that contain Mojo, found in",
+                " GH Archive, with their whole git history read. An independent project, not affiliated",
+                " with Modular.", coverage,
+            ),
+        ),
+        "</h1>",
+    )
+
+
+comptime PACKAGES_SHOWN = 15
+"""How many packages the Forge page's Latest packages lists."""
+comptime FORGE_DESCRIPTION = (
+    "The packages on mojo-forge, the community channel for Mojo packages, and the public GitHub repos that publish them."
+)
+
+
+def _census_repo(c: Cache, repo: String) -> String:
+    """The current name of the census repo called `repo` now or before, in
+    any case; "" for one the census doesn't have."""
+    var name = repo.lower()
+    for ref l in c.libs:
+        if l.repo.lower() == name:
+            return l.repo
+    return c.moved_to(repo)
+
+
+def _latest_packages(c: Cache) -> String:
+    """The `PACKAGES_SHOWN` packages of mojo-forge with the newest files."""
+    var at = List[Int64]()
+    for ref p in c.forge.latest:
+        at.append(p.published_at)
+    var order = top_gains(at, PACKAGES_SHOWN)
+    if len(order) == 0:
+        return String()
+    var h = String(
+        "<h2>Latest packages",
+        _help(
+            "h-packages", "Latest packages",
+            "The packages with the newest files on mojo-forge, new ones and new versions alike, as of the census's daily read.",
+        ),
+        "</h2><div class=tbl><table><thead><tr><th>Package</th><th>Version</th><th>Published</th>",
+        "<th>Repository</th><th>What it is</th></tr></thead><tbody>",
+    )
+    for i in order:
+        ref p = c.forge.latest[i]
+        var repo = _census_repo(c, p.repo)
+        h.write(
+            "<tr><td><a class=repo href='", html_escape(forge_url(p.package)), "' rel=noopener>",
+            html_escape(p.package), "</a></td><td class=mono>", html_escape(p.version), "</td><td>",
+            day_text(p.published_at // 86_400_000_000), "</td><td>",
+        )
+        if repo:
+            h.write("<a href='/repos/", html_escape(repo), "'>", html_escape(repo), "</a>")
+        else:
+            h.write(_or_dash(p.repo))
+        h.write("</td><td class=soft>", _or_dash(p.summary), "</td></tr>")
+    h += "</tbody></table></div>"
+    return h^
+
+
+def _forge_top(c: Cache) -> String:
+    """The Forge page's title and headline cards."""
+    ref ov = c.on_forge.ov
+    var new = 0
+    var outside = 0
+    for ref p in c.forge.latest:
+        if p.first_published > Int64(c.built_day - 30) * 86_400_000_000:
+            new += 1
+        if not _census_repo(c, p.repo):
+            outside += 1
+    var total = len(c.forge.latest)
+    var h = String(
+        "<h1>Mojo Forge",
+        _help(
+            "h-forge", "this page",
+            String(
+                "The home page over the repos that publish a package on <a href='", FORGE_URL,
+                "' rel=noopener>mojo-forge</a>, the community channel for Mojo packages. A package belongs to the",
+                " GitHub repo its latest file's attestation names. The numbers count those repos' whole",
+                " history, from before they published too.",
+            ),
+        ),
+        "</h1><div class=kpis>",
+        _kpi(
+            "Packages", String("<a href='", FORGE_URL, "' rel=noopener>", _n(Int64(total)), "</a>"),
+            String(_signed(Int64(new)), " in 30 days"),
+        ),
+        _kpi(
+            "Repos", String("<a href='", html_escape(list_url(_repos_query(True))), "'>", _n(Int64(ov.repos)), "</a>"),
+            String(
+                "publish ", _n(Int64(total - outside)), " of the packages",
+            ) if outside > 0 else String("publish them all"),
+            help=_help(
+                "h-kpi-forge-repos", "Repos",
+                String(
+                    _n(Int64(outside)), " package" if outside == 1 else " packages", " of the ", _n(Int64(total)),
+                    " come from a repo the census has not found, or name none, and only count under Packages.",
+                ),
+            ) if outside > 0 else String(),
+        ),
+        _kpi("Commits", _n(Int64(ov.commits)), String("in their whole history")),
+        _kpi("Lines of Mojo", compact(ov.lines), String(_signed(ov.lines - ov.lines_30_ago), " in 30 days")),
+        _kpi(
+            "Active repos",
+            String(
+                "<a href='", html_escape(list_url(with_active(_repos_query(True), True))), "'>", _n(Int64(ov.active)), "</a>",
+            ),
+            String("a commit in the last year: ", _pct(ov.active, ov.with_history)),
+        ),
+        _kpi(
+            "Commits, 30 days", _n(Int64(ov.commits_30)),
+            String(_signed(Int64(ov.commits_30 - ov.commits_prev_30)), " vs the 30 days before"),
+        ),
+        "</div>",
+    )
+    return h^
+
+
 def overview(req: Request, c: Cache) raises -> Response:
     if _raw_query(req).byte_length() > 0 and (
         req.query_param("sort").byte_length() > 0
@@ -498,16 +639,21 @@ def overview(req: Request, c: Cache) raises -> Response:
         # The Repos table used to be the home page: keep its links working.
         return redirect(String("/repos?", _raw_query(req)), 301)
     try:
-        ref ov = c.ov
+        var forge = req.query_param("forge") == "1"
+        # What the page counts: every repo, or the ones on mojo-forge.
+        ref v = c.on_forge if forge else c.all
+        ref ov = v.ov
         var estimate = req.query_param("estimate") == "1"
         var rng = growth_range(req)
-        var h = String(
-            "<h1>Mojourney: the Mojo ecosystem census</h1><p class=lead>How the Mojo language is being used on GitHub:",
-            " the repos that contain Mojo, found in GH Archive, with their whole git history",
-            " read. An independent project, not affiliated with Modular.</p>",
-            weekly_teaser(c.weekly),
-        )
+        var other = home_url(estimate, rng, forge=not forge)
+        if forge and ov.repos == 0:
+            return _page(
+                "Mojo Forge", String("<h1>Mojo Forge</h1>", _empty(
+                    "No packages yet", "The census has not read mojo-forge's packages, or knows none of their repos.",
+                )), "overview", forge=True, other=other,
+            )
         if ov.repos == 0:
+            var h = String(_title(), weekly_teaser(c.weekly))
             h.write(
                 _empty(
                     "No repos yet",
@@ -533,69 +679,76 @@ def overview(req: Request, c: Cache) raises -> Response:
             " repos whose git history is read, ", hist_pct, " of the ", _n(Int64(ov.repos)),
             " found so far. ", hist_a, "mojo_history's keys</a> show which are read.",
         )
-        h.write(
-            "<p class=cov><b>Coverage:</b> git histories read for ", hist_a, hist_of, "</a> (", hist_pct,
-            "); GH Archive loaded for ", days_a, days_of, "</a> since <span class=nw>", day_text(Int64(ARCHIVE_START)),
-            "</span> (", days_pct, "). Numbers that rest on either are partial and grow as the pipelines catch up.",
-            _incidental_note(ov.incidental), "</p>",
-            "<div class=kpis>",
-            _kpi(
-                "Repos", String("<a href='/repos'>", _n(Int64(ov.repos)), "</a>"),
-                String(
-                    "<a href='", html_escape(list_url(with_new(ListQuery(String("lines"), False, String(), False, String(), False, String()), String("30d")))), "'>",
-                    _signed(Int64(ov.with_history - ov.repos_30_ago)), " in 30 days</a> of the ",
-                    _n(Int64(ov.with_history)), " with history",
-                ),
-                help=_help(
-                    "h-kpi-repos", "Repos",
+        var coverage = String(
+            "<br><br><b>Coverage:</b> git histories read for ", hist_a, hist_of, "</a> (", hist_pct,
+            "); GH Archive loaded for ", days_a, days_of, "</a> since ", day_text(Int64(ARCHIVE_START)),
+            " (", days_pct, "). Numbers that rest on either are partial and grow as the pipelines catch up.",
+            _incidental_note(ov.incidental),
+        )
+        var h = String()
+        if forge:
+            h.write(_forge_top(c))
+        else:
+            h.write(_title(coverage), weekly_teaser(c.weekly))
+            h.write(
+                "<div class=kpis>",
+                _kpi(
+                    "Repos", String("<a href='/repos'>", _n(Int64(ov.repos)), "</a>"),
                     String(
-                        "Partial coverage: repos are found in the GH Archive days loaded so far, ", days_of,
-                        " (", days_pct, "), so the total is a lower bound (", days_a, "coverage calendar</a>).",
-                        " The change in 30 days is by first Mojo commit, so it counts only the ",
-                        _n(Int64(ov.with_history)), " repos whose git history is read (", hist_pct, "; ",
-                        hist_a, "mojo_history's keys</a>).",
+                        "<a href='", html_escape(list_url(with_new(ListQuery(String("lines"), False, String(), False, String(), False, String()), String("30d")))), "'>",
+                        _signed(Int64(ov.with_history - ov.repos_30_ago)), " in 30 days</a> of the ",
+                        _n(Int64(ov.with_history)), " with history",
+                    ),
+                    help=_help(
+                        "h-kpi-repos", "Repos",
+                        String(
+                            "Partial coverage: repos are found in the GH Archive days loaded so far, ", days_of,
+                            " (", days_pct, "), so the total is a lower bound (", days_a, "coverage calendar</a>).",
+                            " The change in 30 days is by first Mojo commit, so it counts only the ",
+                            _n(Int64(ov.with_history)), " repos whose git history is read (", hist_pct, "; ",
+                            hist_a, "mojo_history's keys</a>).",
+                        ),
                     ),
                 ),
-            ),
-            _kpi(
-                "Commits", _n(Int64(ov.commits)),
-                String("in the ", _n(Int64(ov.with_history)), " repos whose history is read"),
-                help=_help("h-kpi-commits", "Commits", hist_help),
-            ),
-            _kpi(
-                "Lines of Mojo",
-                String(
-                    "<a href='", html_escape(list_url(ListQuery(String("lines"), False, String(), False, String(), False, String()))),
-                    "'>", compact(ov.lines), "</a>",
+                _kpi(
+                    "Commits", _n(Int64(ov.commits)),
+                    String("in the ", _n(Int64(ov.with_history)), " repos whose history is read"),
+                    help=_help("h-kpi-commits", "Commits", hist_help),
                 ),
-                String(_signed(ov.lines - ov.lines_30_ago), " in 30 days"),
-                help=_help("h-kpi-lines", "Lines of Mojo", hist_help),
-            ),
-            _kpi(
-                "Active repos", String("<a href='/repos?active=1y'>", _n(Int64(ov.active)), "</a>"),
-                String(
-                    "a commit in the last year: ", _pct(ov.active, ov.with_history), " of the ",
-                    _n(Int64(ov.with_history)), " repos whose history is read",
+                _kpi(
+                    "Lines of Mojo",
+                    String(
+                        "<a href='", html_escape(list_url(ListQuery(String("lines"), False, String(), False, String(), False, String()))),
+                        "'>", compact(ov.lines), "</a>",
+                    ),
+                    String(_signed(ov.lines - ov.lines_30_ago), " in 30 days"),
+                    help=_help("h-kpi-lines", "Lines of Mojo", hist_help),
                 ),
-                help=_help("h-kpi-active", "Active repos", hist_help),
-            ),
-            _kpi(
-                "Commits, 30 days", _n(Int64(ov.commits_30)),
-                String(_signed(Int64(dc)), " vs the 30 days before"),
-                help=_help("h-kpi-commits30", "Commits, 30 days", hist_help),
-            ),
-            _kpi(
-                "New repos this month",
-                String("<a href='/repos?new=month'>", _n(Int64(ov.new_this_month)), "</a>"),
-                String(
-                    "<a href='/repos?new=last-month'>", ov.new_last_month,
-                    " last month</a> (first Mojo commit)",
+                _kpi(
+                    "Active repos", String("<a href='/repos?active=1y'>", _n(Int64(ov.active)), "</a>"),
+                    String(
+                        "a commit in the last year: ", _pct(ov.active, ov.with_history), " of the ",
+                        _n(Int64(ov.with_history)), " repos whose history is read",
+                    ),
+                    help=_help("h-kpi-active", "Active repos", hist_help),
                 ),
-                help=_help("h-kpi-new", "New repos this month", hist_help),
-            ),
-            _input_kpi(c),
-            "</div>",
-        )
+                _kpi(
+                    "Commits, 30 days", _n(Int64(ov.commits_30)),
+                    String(_signed(Int64(dc)), " vs the 30 days before"),
+                    help=_help("h-kpi-commits30", "Commits, 30 days", hist_help),
+                ),
+                _kpi(
+                    "New repos this month",
+                    String("<a href='/repos?new=month'>", _n(Int64(ov.new_this_month)), "</a>"),
+                    String(
+                        "<a href='/repos?new=last-month'>", ov.new_last_month,
+                        " last month</a> (first Mojo commit)",
+                    ),
+                    help=_help("h-kpi-new", "New repos this month", hist_help),
+                ),
+                _input_kpi(c),
+                "</div>",
+            )
         # Growth.
         if len(ov.months) >= 2:
             # The months `rng` shows: the last 3 or 12, or all.
@@ -628,7 +781,7 @@ def overview(req: Request, c: Cache) raises -> Response:
                     "Monthly, from each repo's full git history, so the curves reach back before"
                     " the census found the repos. Pick the last 3 or 12 months, or all of them.",
                 ),
-                "</h2>", _range_picker(estimate, rng), "<div class=cols>",
+                "</h2>", _range_picker(estimate, rng, forge), "<div class=cols>",
                 _forge_card(c.forge, rng),
                 _curve_card(
                     "Lines of Mojo", m, lines_names, lines_series, single_color, False,
@@ -679,6 +832,8 @@ def overview(req: Request, c: Cache) raises -> Response:
                 ),
                 "</div>",
             )
+        if forge:
+            h.write(_latest_packages(c))
         # Rising and the most active repos, side by side.
         h.write("<div class=cols><div>")
         h.write(
@@ -698,26 +853,26 @@ def overview(req: Request, c: Cache) raises -> Response:
             ),
             "</h2>",
         )
-        if len(c.rising) > 0:
+        if len(v.rising) > 0:
             h.write(
                 "<div class=tbl><table><thead><tr>",
                 "<th>Repository</th><th class=num>Stars, 30 days</th><th class=num>Stars</th>",
                 "<th class=num>Forks, 30 days</th>",
                 "<th class=num>Used by</th><th class=num>Score</th></tr></thead><tbody>",
             )
-            for i in range(len(c.rising)):
+            for i in range(len(v.rising)):
                 h.write(
-                    "<tr><td><a class=repo href='/repos/", html_escape(c.rising[i]), "'>",
-                    html_escape(c.rising[i]), "</a>", _gone_mark(c.state_of(c.rising[i])), "</td><td class=num>", _signed(c.rising_gain[i]),
-                    "</td><td class=num>", _n(c.rising_stars[i]),
-                    "</td><td class=num>", _signed(c.rising_forks[i]),
-                    "</td><td class=num>", _n(c.rising_used_by[i]),
-                    "</td><td class=num>", _n(c.rising_score[i]), "</td></tr>",
+                    "<tr><td><a class=repo href='/repos/", html_escape(v.rising[i]), "'>",
+                    html_escape(v.rising[i]), "</a>", _gone_mark(c.state_of(v.rising[i])), "</td><td class=num>", _signed(v.rising_gain[i]),
+                    "</td><td class=num>", _n(v.rising_stars[i]),
+                    "</td><td class=num>", _signed(v.rising_forks[i]),
+                    "</td><td class=num>", _n(v.rising_used_by[i]),
+                    "</td><td class=num>", _n(v.rising_score[i]), "</td></tr>",
                 )
             h.write("</tbody></table></div>")
         h.write(
             "<h2><a href='",
-            html_escape(list_url(ListQuery(String("stars"), False, String(), False, String(), False, String()))),
+            html_escape(list_url(_repos_query(forge, "stars"))),
             "'>Most stars</a>",
             _help(
                 "h-stars", "Most stars",
@@ -725,24 +880,24 @@ def overview(req: Request, c: Cache) raises -> Response:
             ),
             "</h2>",
         )
-        if len(c.starred) > 0:
+        if len(v.starred) > 0:
             h.write(
                 "<div class=tbl><table><thead><tr>",
                 "<th>Repository</th><th class=num>Stars</th><th class=num>Stars, 30 days</th>",
                 "<th class=num>Forks</th><th class=num>Used by</th></tr></thead><tbody>",
             )
-            for i in range(len(c.starred)):
+            for i in range(len(v.starred)):
                 h.write(
-                    "<tr><td><a class=repo href='/repos/", html_escape(c.starred[i]), "'>",
-                    html_escape(c.starred[i]), "</a>", _gone_mark(c.state_of(c.starred[i])), "</td><td class=num>", _n(c.starred_stars[i]),
-                    "</td><td class=num>", _signed(c.starred_gain[i]),
-                    "</td><td class=num>", _n(c.starred_forks[i]),
-                    "</td><td class=num>", _n(c.starred_used_by[i]), "</td></tr>",
+                    "<tr><td><a class=repo href='/repos/", html_escape(v.starred[i]), "'>",
+                    html_escape(v.starred[i]), "</a>", _gone_mark(c.state_of(v.starred[i])), "</td><td class=num>", _n(v.starred_stars[i]),
+                    "</td><td class=num>", _signed(v.starred_gain[i]),
+                    "</td><td class=num>", _n(v.starred_forks[i]),
+                    "</td><td class=num>", _n(v.starred_used_by[i]), "</td></tr>",
                 )
             h.write("</tbody></table></div>")
         h.write(
             "</div><div><h2><a href='",
-            html_escape(list_url(ListQuery(String("commits30"), False, String(), False, String(), False, String()))),
+            html_escape(list_url(_repos_query(forge, "commits30"))),
             "'>Most active</a>",
             _help(
                 "h-active", "Most active",
@@ -751,24 +906,24 @@ def overview(req: Request, c: Cache) raises -> Response:
             ),
             "</h2>",
         )
-        if len(c.active_repos) > 0:
+        if len(v.active_repos) > 0:
             h.write(
                 "<div class=tbl><table><thead><tr><th>Repository</th><th class=num>Commits, 30 days</th>",
                 "<th class=num>Lines, 30 days</th></tr></thead><tbody>",
             )
-            for i in range(len(c.active_repos)):
+            for i in range(len(v.active_repos)):
                 h.write(
-                    "<tr><td><a class=repo href='/repos/", html_escape(c.active_repos[i]), "'>",
-                    html_escape(c.active_repos[i]), "</a>", _gone_mark(c.state_of(c.active_repos[i])), "</td><td class=num>", _n(c.active_commits[i]),
-                    "</td><td class=num>", _signed(c.active_lines[i]), "</td></tr>",
+                    "<tr><td><a class=repo href='/repos/", html_escape(v.active_repos[i]), "'>",
+                    html_escape(v.active_repos[i]), "</a>", _gone_mark(c.state_of(v.active_repos[i])), "</td><td class=num>", _n(v.active_commits[i]),
+                    "</td><td class=num>", _signed(v.active_lines[i]), "</td></tr>",
                 )
             h.write("</tbody></table></div>")
         h.write("</div></div>")
         # The libraries the most census repos declare a dependency on.
-        if len(c.depended) > 0:
+        if len(v.depended) > 0:
             h.write(
                 "<div class=cols><div><h2><a href='",
-                html_escape(list_url(ListQuery(String("used_by"), False, String(), False, String(), False, String()))),
+                html_escape(list_url(_repos_query(forge, "used_by"))),
                 "'>Most depended on</a>",
                 _help(
                     "h-depended", "Most depended on",
@@ -784,10 +939,10 @@ def overview(req: Request, c: Cache) raises -> Response:
                 "<th class=num>Outside the org</th>",
                 "<th class=num>Stars</th><th class=num>Forks</th></tr></thead><tbody>",
             )
-            for ref d in c.depended:
+            for ref d in v.depended:
                 if d.group:
                     h.write(
-                        "<tr><td><a class=repo href='/search?q=", html_escape(d.owner), "'>",
+                        "<tr><td><a class=repo href='/search?q=", html_escape(d.owner), "&amp;forge=1" if forge else "", "'>",
                         html_escape(d.name), "</a> <span class=mute>&middot; ", len(d.members),
                         " repos</span>",
                     )
@@ -813,7 +968,7 @@ def overview(req: Request, c: Cache) raises -> Response:
                 " (<em>*</em>) counts each. Click a slice for its repos.",
             ),
             "</h2><p class=sub>Counting <strong>", "detected and estimated versions" if estimate else "detected versions only",
-            "</strong>. <a href='", html_escape(home_url(not estimate, rng, "#versions")), "'>",
+            "</strong>. <a href='", html_escape(home_url(not estimate, rng, "#versions", forge)), "'>",
             "Show detected only" if estimate else "Add an estimate by date for repos with no version",
             "</a>",
             _help(
@@ -822,9 +977,9 @@ def overview(req: Request, c: Cache) raises -> Response:
                 " not a detection. It fills in only repos with no detected version.",
             ),
             "</p>",
-            "<div class=cols>", _family_donut(c, False, estimate), _family_donut(c, True, estimate), "</div>",
+            "<div class=cols>", _family_donut(ov, False, estimate, forge), _family_donut(ov, True, estimate, forge), "</div>",
             versions_note(ov, estimate),
-            _categories_card(c),
+            _categories_card(c, forge),
         )
         # As of.
         h.write(
@@ -848,6 +1003,11 @@ def overview(req: Request, c: Cache) raises -> Response:
             ),
             "</p>",
         )
-        return _page("", h^, "overview", description=page_line("/"), alternate=page_json("/"))
+        if forge:
+            return _page(
+                "Mojo Forge", h^, "overview", description=FORGE_DESCRIPTION, alternate="/api/overview?forge=1",
+                forge=True, other=other,
+            )
+        return _page("", h^, "overview", description=page_line("/"), alternate=page_json("/"), other=other)
     except e:
         return internal_error(String(e))

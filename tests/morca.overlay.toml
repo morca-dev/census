@@ -1,0 +1,21 @@
+# A stack's overlay on morca.toml like beta's (ops-secrets
+# dev/morca.overlay.toml, which CI can't read), so CI registers what beta
+# does: ballast on, no backfill, no Kit or PostHog key.
+
+[pipelines.gharchive]
+fills = "since_registration"
+
+[pipelines.weekly_digest]
+secrets = { KIT_API_KEY = "" }
+
+[pipelines.weekly_publish]
+secrets = { KIT_API_KEY = "" }
+
+[pipelines.ballast]
+enabled = true
+
+[pipelines.activity_watch]
+enabled = false
+
+[apps.console]
+env = { POSTHOG_KEY = "" }

@@ -491,9 +491,21 @@ def render_body(draft: Draft, facts: List[Fact]) -> String:
     """The modular section as Markdown, as it is published: the intro, the
     Mojo and MAX sections with each bullet's links, and the week's
     nightlies and releases, which come from the facts, not the model."""
-    var out = String(draft.intro, "\n\n")
-    out += _section("Mojo", draft.mojo, facts)
-    out += _section("MAX", draft.max, facts)
+    return String(
+        draft.intro, "\n\n", mojo_section(draft, facts), max_section(draft, facts), nightlies_section(facts),
+    )
+
+
+def mojo_section(draft: Draft, facts: List[Fact]) -> String:
+    return _section("Mojo", draft.mojo, facts)
+
+
+def max_section(draft: Draft, facts: List[Fact]) -> String:
+    return _section("MAX", draft.max, facts)
+
+
+def nightlies_section(facts: List[Fact]) -> String:
+    """The week's nightlies and releases, from the facts."""
     var nightlies = List[String]()
     var releases = String()
     for ref f in facts:
@@ -503,7 +515,7 @@ def render_body(draft: Draft, facts: List[Fact]) -> String:
             if releases.byte_length() > 0:
                 releases += ", "
             releases += String("[", f.title, "](", f.url, ")")
-    out += "## Nightlies and releases\n\n"
+    var out = String("## Nightlies and releases\n\n")
     match len(nightlies):
         case 0:
             out += "No nightly shipped this week.\n"

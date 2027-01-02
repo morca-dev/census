@@ -1,7 +1,7 @@
 """Holds a set amount of memory and keeps a set number of cores busy, so a
 run's peaks are known in advance: what morca's learned requests (morca #269,
 `memory_gb = "auto"`) are checked against on the dev stack (#97). Only
-morca.dev.toml registers it; it reads and writes no table.
+beta's overlay turns it on; it reads and writes no table.
 
 Daily partitions from 2011-01-01, one run a day, run by hand (no schedule).
 Each day's amounts come from `PLAN`, a list of segments in order; a day past

@@ -17,9 +17,10 @@ The model is a sentence-transformers directory (magmalake/encoder.mojo):
 MOJO_EMBED_MODEL, default build/models/bge-small-en-v1.5, recorded as
 MOJO_EMBED_MODEL_NAME (default bge-small-en-v1.5). It is not in the
 image: a run downloads the files the directory lacks (133 MB, a few
-seconds) from MOJO_EMBED_MODEL_URL, BAAI/bge-small-en-v1.5 on Hugging Face
-pinned to a revision, and checks the weights' hash. That hash is the rows'
-`model_rev`, so new weights embed everything again on the next run (or at
+seconds) from the stack's asset store (morca.assets) or, the first time,
+from BAAI/bge-small-en-v1.5 on Hugging Face pinned to a revision, and checks
+each one's hash. A hash of the weights is the rows' `model_rev`, so new
+weights embed everything again on the next run (or at
 once: `morca backfill --rerun mojo_embed <day>`).
 
 The table is unpartitioned and rewritten whole by each commit, one
@@ -113,8 +114,9 @@ def embed(mut ctx: Ctx, d: Day) raises -> Int:
     Returns the number of repositories embedded."""
     var dir = getenv("MOJO_EMBED_MODEL", DEFAULT_MODEL)
     var model = getenv("MOJO_EMBED_MODEL_NAME", "bge-small-en-v1.5")
-    for ref line in ensure_model(dir):
-        ctx.log(line)
+    var fetched = ensure_model(dir)
+    if fetched:
+        ctx.log(String("fetched ", fetched, " files of the model into ", dir))
     var rev = model_rev(dir)
     var t = ensure_table(ctx, REPO_EMBEDDINGS, repo_embeddings_schema())
 

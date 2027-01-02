@@ -4,7 +4,9 @@
 
 POST /api/login takes the password "right" for any name and gives the token
 "tok-<name>"; GET /api/system answers 200 to a live bearer token, else 401;
-POST /api/logout revokes the token it is sent with.
+POST /api/logout revokes the token it is sent with. POST
+/pipelines/weekly_publish/runs with a live token queues a run once per
+partition and refuses the next, as the UI does while the first is live.
 """
 
 import json
@@ -12,6 +14,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REVOKED = set()
+LIVE = set()
 
 
 class H(BaseHTTPRequestHandler):
@@ -49,6 +52,16 @@ class H(BaseHTTPRequestHandler):
         elif self.path == "/api/logout":
             REVOKED.add(self._token())
             self._send(200, {"ok": True})
+        elif self.path == "/pipelines/weekly_publish/runs":
+            if not self._token().startswith("tok-") or self._token() in REVOKED:
+                self._send(401, {"error": "log in first"})
+                return
+            week = json.loads(body)["partitions"]
+            if week in LIVE:
+                self._send(409, {"error": week + " is in run 7, which is queued or running", "confirm": False})
+                return
+            LIVE.add(week)
+            self._send(200, {"run": 7})
         else:
             self._send(404, {"error": "no"})
 

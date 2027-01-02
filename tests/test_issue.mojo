@@ -148,6 +148,10 @@ def test_week_gains_needs_the_whole_week() raises:
     # No count from before the week.
     assert_false(Bool(week_gains([StarCount("a/b", mon + 1, 1), StarCount("a/b", mon + 7, 9)], none, mon)))
     # Sunday's will do when the next Monday's isn't there.
+    # Unless the week is under way.
+    assert_equal(
+        week_gains([StarCount("a/b", mon, 1), StarCount("a/b", mon + 2, 9)], none, mon, True).value()["a/b"], 8
+    )
     assert_equal(week_gains([StarCount("a/b", mon, 1), StarCount("a/b", mon + 6, 9)], none, mon).value()["a/b"], 8)
 
 
@@ -173,6 +177,14 @@ def test_inline_html() raises:
     # Unclosed marks are text.
     assert_equal(inline_html("a [b and `c"), "a [b and `c")
     assert_equal(inline_html("[x](y"), "[x](y")
+
+
+def test_emphasis() raises:
+    assert_equal(inline_html("a **bold *and* `x*y`** b"), "a <strong>bold <em>and</em> <code>x*y</code></strong> b")
+    assert_equal(inline_html("*[t](https://a.b)*, (*so*)"), '<em><a href="https://a.b">t</a></em>, (<em>so</em>)')
+    # What isn't emphasis stays as written.
+    for s in ["2 * 3 * 4", "a*b*c", "*args and **kwargs", "**open", "*", "**", "***", "*a*x"]:
+        assert_equal(inline_html(String(s)), String(s))
 
 
 def test_markdown_html() raises:

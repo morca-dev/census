@@ -1,4 +1,10 @@
-"""The console's editor pages, for the Spotlight of This Week in Mojo:
+"""The console's editor pages, for This Week in Mojo. The issue's own
+text: `/editor/weekly/<week>`, Markdown around placeholders that
+weekly_digest fills in with the week's sections (`issue_text`);
+`/editor/weekly` goes to the week to work on. Its preview has the sections
+weekly_preview made in the night (`sections`), each of which can be taken
+into the text ("Make it mine"), and once the issue is out "Publish again"
+starts weekly_publish as the editor, through the morca UI. Its Spotlight:
 `/editor/spotlights` (the queue, by priority) and
 `/editor/spotlight/<owner>/<name>` (one library's text: draft it with GLM
 5.3, edit it, save it to the queue with a priority). weekly_digest's
@@ -31,6 +37,7 @@ from std.memory import Pointer
 from std.time import sleep
 
 from flare.http import Handler, Request, Response, html_escape, redirect
+from morca import Week
 from morca.civil import now
 from threads import Mutex, OpaquePtr
 
@@ -38,12 +45,30 @@ from cols import col, i64_at, str_at
 from console_cache import Cache
 from console_layout import _page
 from fetch import morca_ui
+from draft import week_words
 from issue import markdown_html
+from issue_text import (
+    IssueText,
+    default_text,
+    fill,
+    left_out,
+    load_text,
+    make_mine,
+    placeholder_of,
+    placeholders,
+    problems,
+    remove_text,
+    save_text,
+    valid_week,
+    week_at,
+    week_start,
+)
 from jscan import Range, field, micros_to_iso, text
 from lake import json_quote, try_load
 from model import gone_from_github
 from readme import readme
 from search import url_decode
+from sections import ISSUE, read_sections
 from spotlight import WeekData, clean_text, is_used, material, spotlight_markdown, words, write_spotlight
 from spotlight_queue import Queued, load, load_all, queue_root, remove, save, valid_repo
 from blog_list import load_feeds, load_hidden, save_feeds, save_hidden
@@ -79,6 +104,12 @@ enum EditorRoute:
     """`GET /editor/blogs`."""
     case blogs_post
     """`POST /editor/blogs`."""
+    case issue
+    """`GET /editor/weekly`: to the week to work on."""
+    case issue_edit
+    """`GET /editor/weekly/:week`."""
+    case issue_post
+    """`POST /editor/weekly/:week`."""
 
 
 comptime RECENT_POSTS = 60
@@ -88,6 +119,7 @@ comptime EDITOR_CSS = (
     "<style>.ed table{width:100%;border-collapse:collapse;margin:12px 0}"
     ".ed td,.ed th{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}"
     ".ed input[type=number]{width:5em}.ed textarea{width:100%;min-height:16em;font:inherit;padding:8px}"
+    ".ed textarea.issue{min-height:32em;font:14px/1.6 var(--mono)}"
     ".ed .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}"
     ".ed button{font:inherit;padding:6px 12px;cursor:pointer}"
     ".ed .note{color:var(--muted)}.ed .preview{border:1px solid var(--border);padding:4px 16px;margin:16px 0}"
@@ -274,7 +306,7 @@ def _head(title: String, e: Editor) -> String:
     return String(
         EDITOR_CSS,
         "<div class=ed><p class=note>Editor: ", html_escape(e.name),
-        " · <a href='/editor/spotlights'>Spotlight queue</a> · <a href='/editor/blogs'>Blogs</a> · ",
+        " · <a href='/editor/weekly'>Issue</a> · <a href='/editor/spotlights'>Spotlight queue</a> · <a href='/editor/blogs'>Blogs</a> · ",
         "<form method=post action='/editor/logout' style='display:inline'>",
         "<button type=submit>Log out</button></form></p>",
         "<h1>", html_escape(title), "</h1>",
@@ -660,6 +692,208 @@ def blogs_post(req: Request, e: Editor) raises -> Response:
     return _see("/editor/blogs?msg=saved")
 
 
+# ── the issue's text ─────────────────────────────────────────────────────────
+
+
+def week_to_edit(c: Cache, at: Int64) raises -> Week:
+    """The week an editor works on at `at`: last week until its issue is
+    out, then the week under way."""
+    var this = week_at(at)
+    var last = this.prev()
+    var name = String(last)
+    for ref w in c.weekly:
+        if w.week == name:
+            return this^
+    return last^
+
+
+def kit_state(week: String) raises -> String:
+    """How the week's draft in Kit stands (`digest.broadcasts`,
+    `digest.kit_updates`), as a sentence; "" for a week without one."""
+    var at = Int64(-1)
+    var how = String()
+    for name in ["broadcasts", "kit_updates"]:
+        var t = try_load("digest", name)
+        if not t or not t.value().metadata.has_current_snapshot:
+            continue
+        for b in t.value().scan().select(["week", "created_at", "how"]).to_batches():
+            var iw = col(b, "week")
+            var iat = col(b, "created_at")
+            var ihow = col(b, "how")
+            for r in range(b.num_rows):
+                if str_at(b.column(iw), r) == week and i64_at(b.column(iat), r) > at:
+                    at = i64_at(b.column(iat), r)
+                    how = str_at(b.column(ihow), r)
+    if not how:
+        return String()
+    var day = _day(at // 1_000_000)
+    if how == "kept: edited in Kit":
+        return String("Kit's draft was left as it is (", day, "): it was edited in Kit, so change it there.")
+    if how == "kept: scheduled or sent":
+        return String("Kit's broadcast was left as it is (", day, "): it is scheduled, published or sent.")
+    if how == "kept: not in Kit":
+        return String("Kit no longer has the week's draft (", day, ").")
+    return String("Kit's draft ", "was updated" if how == "updated" else "was made", " ", day, ".")
+
+
+def issue_page(req: Request, c: Cache, e: Editor, notice: String = "") raises -> Response:
+    """The editor's text of a week's issue, with its placeholders; `notice`
+    is shown on top."""
+    var name = String(req.param("week"))
+    if not valid_week(name):
+        return _see("/editor/weekly")
+    var week = Week.parse(name)
+    var start = week_start(week)
+    var saved = load_text(queue_root(), name)
+    var body = saved.value().text.copy() if saved else default_text()
+    var out = False
+    for ref w in c.weekly:
+        if w.week == name:
+            out = True
+    var made = read_sections(name)
+    var again = Bool(made) and made.value().source == ISSUE
+    out = out or again
+    var h = _head(String("Issue: ", week_words(start)), e)
+    h += String(
+        "<p><a href='/editor/weekly/", String(week.prev()), "'>&larr; ", String(week.prev()), "</a> · ", name,
+        " · <a href='/editor/weekly/", String(week.next()), "'>", String(week.next()), " &rarr;</a></p>",
+    )
+    match req.query_param("msg"):
+        case "saved":
+            h += _msg("Saved.")
+        case "reset":
+            h += _msg("Back to the usual sections.")
+        case "mine":
+            h += _msg("The section is now part of your text: edit it as you like. No run changes it any more.")
+        case "queued":
+            h += _msg(
+                "Publishing again. The site follows within about half an hour, and Kit's draft in a minute or"
+                " two if it wasn't edited there; this page then says how it went."
+            )
+        case _:
+            pass
+    if notice:
+        h += _msg(notice)
+    if again:
+        h += _msg(String(
+            name, " is published. Save keeps your changes here; Publish again puts them on the site and in",
+            " Kit's draft, with the sections as they were published.",
+        ))
+        var kit = kit_state(name)
+        if kit:
+            h += String("<p>", html_escape(kit), "</p>")
+    elif out:
+        h += _msg(String(
+            name, " is published. What you save here is used only if weekly_digest runs that week again,",
+            " and Kit's draft stays as it is.",
+        ))
+    if saved:
+        h += String(
+            "<p>Saved by ", html_escape(saved.value().saved_by), ", ", _day(saved.value().saved_at), ".</p>"
+        )
+    elif not out:
+        h += "<p>Nothing written yet: without a text the issue has these sections in this order.</p>"
+    for p in problems(body):
+        h += _msg(p)
+    h += String(
+        "<form id=issue method=post action='/editor/weekly/", name, "'>",
+        "<textarea class=issue name=text aria-label='Issue text'>", html_escape(body), "</textarea>",
+        "<p class=note>Write around the placeholders. The run on the Monday after the week, at 04:30 Pacific,",
+        " puts each section where its placeholder is, publishes the issue and makes Kit's draft from it; your",
+        " own words stay as they are. Move a placeholder to move its section, or delete it to leave the",
+        " section out. Markdown: ## headings, - bullets, [text](https://…) links, **bold**, *italics*, `code`.",
+        " The first paragraph is the issue's summary on the site and in the email's preview.</p>",
+        "<div class=row><button type=submit name=action value=save>Save</button>",
+    )
+    if again:
+        h += "<button type=submit name=action value=publish>Save and publish again</button>"
+    if saved:
+        h += "<button type=submit name=action value=reset>Discard and start over</button>"
+    h += "</div></form><h2>Placeholders</h2><table><tr><th>Line</th><th>What the run puts there</th><th></th></tr>"
+    var without = Dict[String, Bool]()
+    for p in left_out(body):
+        without[p] = True
+    var there = Dict[String, Bool]()
+    for l in body.split("\n"):
+        there[placeholder_of(String(l))] = True
+    var shown = Dict[String, String]()
+    for p in placeholders():
+        var state = String()
+        var stand_in = String("*[ ", p[1], " ]*")
+        if made and p[0] in made.value().by_name:
+            stand_in = made.value().by_name[p[0]]
+            if not stand_in.strip():
+                state = "Nothing so far"
+                stand_in = String("*[ ", p[1], ": nothing so far ]*")
+            elif p[0] in there:
+                # In the form, so what is typed and not saved yet goes along.
+                state = String(
+                    "<button type=submit form=issue name=mine value=", p[0], ">Make it mine</button>"
+                )
+        if p[0] in without:
+            state = "Left out"
+        h += String(
+            "<tr><td><code>{{", p[0], "}}</code></td><td>", html_escape(p[1]), "</td><td>", state, "</td></tr>",
+        )
+        shown[p[0]] = stand_in
+    h += "</table><p class=note>Make it mine saves your text with the section in place of its line, for you to edit.</p>"
+    h += "<h2>Preview</h2>"
+    if again:
+        h += String("<p class=note>With the sections as published, ", _day(made.value().at // 1_000_000), ".</p>")
+    elif made:
+        h += String(
+            "<p class=note>With the week's sections as of ", _day(made.value().at // 1_000_000),
+            ". They are made again every night, and once more for the issue on Monday.</p>",
+        )
+    h += String("<div class=preview>", markdown_html(fill(body, shown)), "</div></div>")
+    return _no_store(_page(String("Issue ", name), h^, "weekly"))
+
+
+def _publish(week: String, e: Editor) raises -> String:
+    """Starts weekly_publish for `week` as the editor; returns why not, ""
+    when it is queued."""
+    var r = morca_ui(
+        "POST", "/pipelines/weekly_publish/runs", String('{"partitions":', json_quote(week), "}"), e.token
+    )
+    if r.status == 200:
+        return ""
+    var b = r.body.as_bytes()
+    var why = text(b, field(b, Range(0, len(b)), "error"))
+    return why if why else String("the morca UI answered HTTP ", r.status)
+
+
+def issue_save(req: Request, c: Cache, e: Editor) raises -> Response:
+    """Saves a week's text, with a section taken into it or published again
+    if asked, or goes back to the usual sections."""
+    var name = String(req.param("week"))
+    if not valid_week(name):
+        return _see("/editor/weekly")
+    var f = form(req)
+    var root = queue_root()
+    if f.get("action", String()) == "reset":
+        remove_text(root, name)
+        return _see(String("/editor/weekly/", name, "?msg=reset"))
+    var body = String(f.get("text", String()).replace("\r\n", "\n").strip())
+    if not body:
+        return _see(String("/editor/weekly/", name))
+    var msg = "saved"
+    var mine = f.get("mine", String())
+    if mine:
+        var made = read_sections(name)
+        if made and mine in made.value().by_name:
+            var own = make_mine(body, mine, made.value().by_name[mine])
+            if own.strip() != body:
+                body = String(own.strip())
+                msg = "mine"
+    save_text(root, IssueText(name, String(body, "\n"), now(), e.name))
+    if f.get("action", String()) == "publish":
+        var why = _publish(name, e)
+        if why:
+            return issue_page(req, c, e, String("Saved, but not published again: ", why, "."))
+        msg = "queued"
+    return _see(String("/editor/weekly/", name, "?msg=", msg))
+
+
 # ── drafting off the server thread ───────────────────────────────────────────
 
 
@@ -852,6 +1086,12 @@ struct EditorSite(Copyable, Handler):
                 return blogs_page(req, e)
             case .blogs_post:
                 return blogs_post(req, e)
+            case .issue:
+                return _see(String("/editor/weekly/", String(week_to_edit(c, now()))))
+            case .issue_edit:
+                return issue_page(req, c, e)
+            case .issue_post:
+                return issue_save(req, c, e)
             case .login_form | .login | .logout:
                 raise Error("editor: a login route reached the signed-in routes")
 

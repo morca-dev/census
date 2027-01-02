@@ -69,8 +69,8 @@ if [ -n "$steps_files" ]; then
     ' $steps_files > "$steps"
 fi
 
-# A run step's pipeline must be registered: in morca.toml and morca.dev.toml,
-# whose [pipelines.<name>] tables are what `morca register` registers. The
+# A run step's pipeline must be registered: in morca.toml, whose
+# [pipelines.<name>] tables are what `morca register` registers. The
 # steps already in upgrade.toml are checked too.
 missing=$(
     { awk -F '\t' '$3 == "run" { print $1 "\t" $4 }' "$steps"
@@ -79,9 +79,7 @@ missing=$(
         # The pipeline is the first word after the morca subcommand that isn't a flag.
         p=$(printf '%s\n' "$cmd" | awk '{ for (i = 3; i <= NF; i++) if ($i !~ /^-/) { print $i; exit } }')
         [ -n "$p" ] || continue
-        for f in morca.toml morca.dev.toml; do
-            grep -q "^\[pipelines\.$p\]" "$f" || echo "step $id: $p isn't a [pipelines.$p] of $f, so it isn't registered there"
-        done
+        grep -q "^\[pipelines\.$p\]" morca.toml || echo "step $id: $p isn't a [pipelines.$p] of morca.toml, so it isn't registered"
     done
 )
 if [ -n "$missing" ]; then
