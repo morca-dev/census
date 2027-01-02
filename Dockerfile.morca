@@ -14,8 +14,10 @@
 # parquet...) is compiled once and is in the image once.
 #
 # MORCA_VERSION is the runtime's tag: the morca-mojo release pixi.toml pins,
-# or the commit for a pin that isn't a release (morca's CI pushes main's).
-# Move it with the pin: the build stops when the two morcas' versions differ.
+# which CI passes from pixi.lock. The default is for a build by hand: move it
+# with the pin, since the build stops when the two morcas' versions differ. For
+# a pin that isn't a release it is the commit (morca's CI pushes main's), which
+# ci.yml passes as project-image.yml's `morca-version`.
 #
 # MORCA_SOURCE and MORCA_COMMIT say what the pipelines were built from, which
 # each run records and morca ui links. They are the final stage's environment,
@@ -31,7 +33,7 @@
 # different compile cache key.
 #
 # Mojo's compile cache (#153) is at MODULAR_CACHE_DIR, a BuildKit cache mount
-# (`mojo-cache`) that CI carries from run to run (ci.yml). Paths are kept
+# (`mojo-cache`) that CI carries from run to run (`compile-cache` in ci.yml). Paths are kept
 # relative to the project in what is compiled (-strip-file-prefix), so a
 # build elsewhere can share it.
 #
